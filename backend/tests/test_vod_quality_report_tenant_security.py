@@ -18,7 +18,19 @@ class _Result:
 class _DB:
     def __init__(self, row):
         self.row = row
-        self.execute = AsyncMock(return_value=_Result(row))
+        self.execute = AsyncMock(side_effect=self._execute)
+
+    async def _execute(self, statement):
+        tenant_filters = [
+            value
+            for key, value in statement.compile().params.items()
+            if key.startswith("tenant_id")
+        ]
+        if self.row and tenant_filters:
+            record, asset = self.row
+            if [record.tenant_id, asset.tenant_id] != tenant_filters:
+                return _Result(None)
+        return _Result(self.row)
 
 
 def _session(record_id="record-1"):
