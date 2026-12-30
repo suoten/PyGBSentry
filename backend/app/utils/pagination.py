@@ -5,7 +5,7 @@
 替代传统的 COUNT + SELECT 双查询模式。
 """
 
-from sqlalchemy import func, and_
+from sqlalchemy import func, and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Any
 
