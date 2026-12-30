@@ -593,7 +593,7 @@ _VOD_MP4_TENANT_RE = _re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _VOD_MP4_FILE_RE = _re.compile(r"^[A-Fa-f0-9]{16}\.mp4$")
 
 def _vod_mp4_stream_id(channel_id: str) -> str:
-    """Build a collision-resistant media stream name from the complete channel ID."""
+    """Build a media stream name from the complete channel ID."""
     return f"mp4_{str(channel_id)}"
 
 
