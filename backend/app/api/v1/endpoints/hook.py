@@ -51,6 +51,7 @@ _ZLM_NODE_SECRET_INDEX_UPDATED_AT = 0.0
 _ZLM_NODE_SECRET_INDEX_GENERATION = 0
 _ZLM_NODE_SECRET_INDEX_TTL = 30.0
 _ZLM_NODE_SECRET_INDEX_LOCK = asyncio.Lock()
+_ZLM_NODE_SECRET_INDEX_GENERATION = 0
 
 # Aggregate unauthenticated failures by peer IP: at most one audit write per
 # IP/window, with the number of suppressed attempts included in the next row.
@@ -100,6 +101,7 @@ async def _refresh_zlm_node_secret_index(session=None) -> bool:
         if now - _ZLM_NODE_SECRET_INDEX_UPDATED_AT < _ZLM_NODE_SECRET_INDEX_TTL:
             return True
         generation = _ZLM_NODE_SECRET_INDEX_GENERATION
+        generation = _ZLM_NODE_SECRET_INDEX_GENERATION
         try:
             if session is None:
                 async with AsyncSessionLocal() as db:
@@ -115,6 +117,10 @@ async def _refresh_zlm_node_secret_index(session=None) -> bool:
                 plain_secret = str(node.decrypted_secret or "").strip()
                 if plain_secret:
                     index[_hash_secret(plain_secret)] = str(node.id)
+            # A node configuration change may have invalidated the cache while
+            # this database read was in flight. Never publish that stale snapshot.
+            if generation != _ZLM_NODE_SECRET_INDEX_GENERATION:
+                return False
             _ZLM_NODE_SECRET_INDEX = index
             _ZLM_NODE_SECRET_INDEX_UPDATED_AT = time.monotonic()
             return True
