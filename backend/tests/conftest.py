@@ -137,12 +137,14 @@ async def admin_headers() -> dict:
     from sqlalchemy import select
 
     from app.core.security import create_access_token, get_password_hash
+    from app.db.base import Base
     from app.db.session import AsyncSessionLocal, engine
+    import app.models  # noqa: F401 - register all mapped tables before create_all
     from app.models.user import User
 
     # Some isolated CI test jobs import the app without running its lifespan.
     async with engine.begin() as connection:
-        await connection.run_sync(User.__table__.create, checkfirst=True)
+        await connection.run_sync(Base.metadata.create_all)
 
     async with AsyncSessionLocal() as session:
         result = await session.execute(select(User).where(User.username == "pytest-admin"))
