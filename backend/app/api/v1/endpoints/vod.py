@@ -599,6 +599,17 @@ def _vod_mp4_stream_id(channel_id: str) -> str:
     return f"mp4_{str(channel_id)}"
 
 
+def _vod_mp4_load_file_payload(secret: str, stream_id: str, abs_path: str) -> dict[str, str]:
+    """Build the request body using ZLMediaKit's documented loadMP4File fields."""
+    return {
+        "secret": str(secret or ""),
+        "vhost": "__defaultVhost__",
+        "app": str(settings.VOD_MP4_APP),
+        "stream": str(stream_id),
+        "file_path": str(abs_path),
+    }
+
+
 def _vod_mp4_node_connection(node):
     """Resolve connection details from the RuntimeMediaNode returned by selectors."""
     if node:
@@ -931,13 +942,7 @@ async def play_mp4_vod_channel(
         client = await _get_zlm_client()
         resp = await client.post(
             f"http://{host}:{http_port}/index/api/loadMP4File",
-            data={
-                "secret": secret,
-                "vhost": "__defaultVhost__",
-                "app": settings.VOD_MP4_APP,
-                "stream": stream_id,
-                "mp4_path": abs_path,
-            },
+            data=_vod_mp4_load_file_payload(secret, stream_id, abs_path),
             timeout=5.0,
         )
         body = resp.json()
