@@ -14,12 +14,7 @@ def _tenant_scoped_recent_traces(traces, tenant_id: str) -> list[dict]:
     if not isinstance(traces, (list, tuple)):
         return []
     normalized_tenant = str(tenant_id or "default").strip() or "default"
-    return [
-        trace
-        for trace in traces
-        if isinstance(trace, dict)
-        and str(trace.get("tenant_id") or "").strip() == normalized_tenant
-    ]
+    return [trace for trace in traces if isinstance(trace, dict) and str(trace.get("tenant_id") or "").strip() == normalized_tenant]
 
 
 class SipTraceManager:
