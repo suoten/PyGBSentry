@@ -25,12 +25,9 @@ websockets==14.2
 defusedxml==0.7.1
 cryptography==44.0.1  # safe: CVE-2024-12797 (NULL deref in PKCS#12) fixed in 44.0.1
 openpyxl==3.1.2
-# xlrd 1.2.0 — Python2 时代遗留库，是支持 .xls (BIFF) 解析的最后一个版本
-# (xlrd 2.0+ 已移除 .xls 支持，openpyxl 也不支持 .xls)。
-# 风险面：仅用于解析用户上传的 .xls 文件（channel_import.py / push_channels.py）。
-# 缓解措施：(1) 导入接口限制 10MB 上传大小；(2) 接口需 owner/admin/operator 鉴权；
-# (3) xlrd 仅解析数据，不执行宏/公式。保留 1.2.0 不升级（无可用升级路径）。
-xlrd==1.2.0
+# xlrd 2.x 仍支持旧版 .xls (BIFF) 文件；.xlsx 由 openpyxl 解析。
+# 仅用于解析上传的 .xls 单元格数据；上传大小和访问权限由接口限制。
+xlrd==2.0.1
 PyJWT[crypto]==2.10.1
 # P0-SEC [2026-07-17]: 移除 passlib（自 2020 年停止维护，且与 bcrypt>=4.1 存在
 # __about__ 属性读取报错 bug）。改为直接使用 bcrypt 库封装 hash/verify 函数
