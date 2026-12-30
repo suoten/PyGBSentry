@@ -36,3 +36,11 @@ async def test_protected_endpoint_with_invalid_token(client: AsyncClient):
         headers={"Authorization": "Bearer invalid_token_here"}
     )
     assert response.status_code in (401, 403)
+
+
+@pytest.mark.asyncio
+async def test_protected_endpoint_rejects_bearer_token_in_query_string(client, admin_headers):
+    """Bearer tokens must be supplied in Authorization headers, never URL queries."""
+    token = admin_headers["Authorization"].split(" ", 1)[1]
+    response = await client.get(f"/api/v1/users/me?token={token}")
+    assert response.status_code in (401, 403)
