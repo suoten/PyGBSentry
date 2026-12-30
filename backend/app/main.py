@@ -9,6 +9,13 @@ from contextlib import asynccontextmanager
 from loguru import logger
 import asyncio
 from app.core.async_utils import fire_and_forget  # P0-16: 安全的火-忘任务
+from app.core.embed_security import (
+    embed_script_json as _embed_script_json,
+    validated_embed_frame_ancestors as _validated_embed_frame_ancestors,
+    validated_embed_script_asset as _validated_embed_script_asset,
+)
+
+
 import random
 import sys
 import os
@@ -2572,57 +2579,150 @@ if __name__ == "__main__":
 # ---------------------------------------------------------------------------
 _EMBED_PAGE_TEMPLATE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Live</title>
-<style>html,body{margin:0;height:100%;background:#000;color:#eee;font:13px system-ui}
+<style>
+html,body{margin:0;width:100%;height:100%;background:#000;color:#eee;font:13px system-ui}
 #v{width:100%;height:100%;object-fit:contain;background:#000}
-#err{position:fixed;top:8px;left:8px;right:8px;color:#f56c6c;white-space:pre-wrap}</style>
-</head><body><video id="v" autoplay muted playsinline></video><div id="err"></div>
-<script>
-var FLV_JS="__FLV_JS__", HLS_JS="__HLS_JS__";
-var TOKEN=new URLSearchParams(location.search).get("token")||"";
+#loading{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);color:#ddd;background:#222b;padding:10px 14px;border-radius:8px}
+#err{position:fixed;left:8px;right:8px;top:8px;color:#ff8c8c;background:#240d0dcc;padding:8px;border-radius:6px;white-space:pre-wrap}
+#retry{position:fixed;left:8px;bottom:8px;padding:8px 14px;border:0;border-radius:6px;background:#eee;color:#111;cursor:pointer}
+[hidden]{display:none!important}
+</style>
+</head><body>
+<video id="v" autoplay muted playsinline controls></video>
+<div id="loading" role="status" aria-live="polite">Connecting to stream…</div>
+<div id="err" role="alert" aria-live="assertive"></div>
+<button id="retry" type="button" hidden>Retry</button>
+<script nonce="__CSP_NONCE__">
+var FLV_JS=__FLV_JS_JSON__, FLV_SRI=__FLV_SRI_JSON__;
+var HLS_JS=__HLS_JS_JSON__, HLS_SRI=__HLS_SRI_JSON__;
+var NONCE="__CSP_NONCE__";
+var TOKEN=new URLSearchParams(location.hash.slice(1)).get("token")||new URLSearchParams(location.search).get("token")||"";
 var v=document.getElementById("v"), err=document.getElementById("err");
-function fail(m){err.textContent=m}
-function loadScript(url){return new Promise(function(res,rej){var s=document.createElement("script");s.src=url;s.onload=res;s.onerror=function(){rej(new Error("load failed: "+url))};document.head.appendChild(s)})}
-(async function(){
+var loading=document.getElementById("loading"), retry=document.getElementById("retry");
+var flvPlayer=null, hlsPlayer=null;
+function setLoading(on){loading.hidden=!on}
+function fail(message){err.textContent=String(message||"Playback failed");retry.hidden=false;setLoading(false)}
+function loadScript(url, integrity){
+ return new Promise(function(resolve,reject){
+  if(!url){reject(new Error("Player library is not safely configured. Self-host it or configure a matching SRI hash."));return}
+  var script=document.createElement("script");
+  script.src=url;script.nonce=NONCE;script.referrerPolicy="no-referrer";
+  if(integrity){script.integrity=integrity;script.crossOrigin="anonymous"}
+  script.onload=resolve;
+  script.onerror=function(){reject(new Error("Failed to load player library: "+url))};
+  document.head.appendChild(script);
+ })
+}
+function destroyPlayers(){
+ try{if(flvPlayer){flvPlayer.destroy();flvPlayer=null}}catch(e){console.warn("FLV cleanup failed",e)}
+ try{if(hlsPlayer){hlsPlayer.destroy();hlsPlayer=null}}catch(e){console.warn("HLS cleanup failed",e)}
+}
+async function startPlayback(){
+ retry.hidden=true;err.textContent="";setLoading(true);destroyPlayers();
+ var failures=[];
+ if(!TOKEN){fail("Embed token is missing. Generate a new embed link.");return}
  try{
-  var r=await fetch("/api/v1/embed/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:TOKEN})});
-  if(!r.ok){var b=await r.json().catch(function(){return {}});fail((b&&b.detail)||("HTTP "+r.status));return}
-  var d=await r.json(); var u=d.urls||{};
-  var isHttps=location.protocol==="https:";
-  var flv=isHttps?(u.wss_flv||u.ws_flv):(u.ws_flv||u.flv);
-  var hls=isHttps?(u.https_hls||u.hls):(u.hls);
+  var response=await fetch("/api/v1/embed/resolve",{
+   method:"POST",headers:{"Content-Type":"application/json"},
+   cache:"no-store",credentials:"same-origin",referrerPolicy:"no-referrer",
+   body:JSON.stringify({token:TOKEN})
+  });
+  if(!response.ok){
+   var errorBody=await response.json().catch(function(){return {}});
+   throw new Error((errorBody&&errorBody.detail)||("Resolve failed: HTTP "+response.status));
+  }
+  var data=await response.json(), urls=data.urls||{};
+  var flv=location.protocol==="https:"?(urls.wss_flv||urls.ws_flv):(urls.ws_flv||urls.flv);
+  var hls=location.protocol==="https:"?(urls.https_hls||urls.hls):urls.hls;
   if(flv){
    try{
-    if(!window.flvjs){await loadScript(FLV_JS)}
+    if(!window.flvjs){await loadScript(FLV_JS,FLV_SRI)}
     if(window.flvjs&&flvjs.isSupported()){
-      var p=flvjs.createPlayer({type:"flv",isLive:true,url:flv},{enableStashBuffer:false,liveBufferLatencyChasing:true});
-      p.attachMediaElement(v);p.load();p.play();return;
+     flvPlayer=flvjs.createPlayer({type:"flv",isLive:true,url:flv},{enableStashBuffer:false,liveBufferLatencyChasing:true});
+     flvPlayer.on(flvjs.Events.ERROR,function(type,detail){fail("FLV playback error: "+String(detail||type))});
+     flvPlayer.attachMediaElement(v);flvPlayer.load();
+     v.play().catch(function(error){fail("Unable to start FLV playback: "+error.message)});
+     return;
     }
-   }catch(e){}
+    failures.push("FLV is not supported by this browser");
+   }catch(error){failures.push("FLV: "+String((error&&error.message)||error));console.warn(failures[failures.length-1])}
   }
   if(hls){
-   if(v.canPlayType("application/vnd.apple.mpegurl")){v.src=hls;v.play();return}
+   if(v.canPlayType("application/vnd.apple.mpegurl")){
+    v.src=hls;v.play().catch(function(error){fail("Unable to start native HLS playback: "+error.message)});
+    return;
+   }
    try{
-    if(!window.Hls){await loadScript(HLS_JS)}
-    if(window.Hls&&Hls.isSupported()){var h=new Hls({liveDurationInfinity:true});h.loadSource(hls);h.attachMedia(v);return}
-   }catch(e){}
-   v.src=hls;v.play();return;
+    if(!window.Hls){await loadScript(HLS_JS,HLS_SRI)}
+    if(window.Hls&&Hls.isSupported()){
+     hlsPlayer=new Hls({liveDurationInfinity:true});
+     hlsPlayer.on(Hls.Events.ERROR,function(_event,detail){if(detail&&detail.fatal){fail("HLS playback error: "+(detail.details||detail.type||"fatal error"))}});
+     hlsPlayer.loadSource(hls);hlsPlayer.attachMedia(v);
+     return;
+    }
+    failures.push("HLS is not supported by this browser");
+   }catch(error){failures.push("HLS: "+String((error&&error.message)||error));console.warn(failures[failures.length-1])}
   }
-  fail("no playable url in resolve response");
- }catch(e){fail(String((e&&e.message)||e))}
-})();
+  throw new Error(failures.join("\n")||"No playable FLV or HLS URL was returned");
+ }catch(error){fail(String((error&&error.message)||error))}
+ finally{setLoading(false)}
+}
+v.addEventListener("playing",function(){setLoading(false);err.textContent=""});
+v.addEventListener("waiting",function(){setLoading(true)});
+v.addEventListener("error",function(){if(v.error){fail("Media error code "+v.error.code)}});
+retry.addEventListener("click",startPlayback);
+startPlayback();
 </script></body></html>
 """
 
 
 @app.get("/embed/play", include_in_schema=False)
 async def embed_play_page():
-    """无框嵌入播放页(令牌鉴权;允许第三方 iframe 嵌入)。"""
+    """Secure, third-party embeddable player with CSP, SRI and fragment token support."""
+    import base64 as _base64_embed
+    import secrets as _secrets_embed
     from fastapi.responses import HTMLResponse
 
-    html = _EMBED_PAGE_TEMPLATE.replace("__FLV_JS__", str(settings.STREAM_EMBED_FLV_JS_URL or "")).replace(
-        "__HLS_JS__", str(settings.STREAM_EMBED_HLS_JS_URL or "")
+    flv_url, flv_sri, flv_origin = _validated_embed_script_asset(settings.STREAM_EMBED_FLV_JS_URL, settings.STREAM_EMBED_FLV_JS_INTEGRITY)
+    hls_url, hls_sri, hls_origin = _validated_embed_script_asset(settings.STREAM_EMBED_HLS_JS_URL, settings.STREAM_EMBED_HLS_JS_INTEGRITY)
+    try:
+        frame_ancestors = _validated_embed_frame_ancestors()
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    nonce = _base64_embed.b64encode(_secrets_embed.token_bytes(18)).decode("ascii")
+    html = (
+        _EMBED_PAGE_TEMPLATE.replace("__CSP_NONCE__", nonce)
+        .replace("__FLV_JS_JSON__", _embed_script_json(flv_url))
+        .replace("__FLV_SRI_JSON__", _embed_script_json(flv_sri))
+        .replace("__HLS_JS_JSON__", _embed_script_json(hls_url))
+        .replace("__HLS_SRI_JSON__", _embed_script_json(hls_sri))
     )
-    return HTMLResponse(content=html)
+    script_origins = " ".join(sorted({origin for origin in (flv_origin, hls_origin) if origin}))
+    script_sources = f"'self' 'nonce-{nonce}' 'strict-dynamic' {script_origins}".strip()
+    connect_sources = SecurityHeadersMiddleware._build_connect_sources()
+    media_sources = ["'self'", "blob:", "data:"] + [source for source in connect_sources if source.startswith(("http://", "https://"))]
+    csp = (
+        "default-src 'none'; "
+        f"script-src {script_sources}; "
+        "style-src 'self' 'unsafe-inline'; "
+        f"connect-src {' '.join(connect_sources)}; "
+        f"media-src {' '.join(media_sources)}; "
+        "worker-src 'self' blob:; "
+        "img-src 'self' data:; font-src 'self' data:; "
+        f"frame-ancestors {frame_ancestors}; "
+        "base-uri 'none'; object-src 'none'; form-action 'none'"
+    )
+    return HTMLResponse(
+        content=html,
+        headers={
+            "Content-Security-Policy": csp,
+            "Referrer-Policy": "no-referrer",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2654,7 +2754,15 @@ if _FRONTEND_DIST.exists() and (_FRONTEND_DIST / "index.html").exists():
             )
         ):
             raise HTTPException(status_code=404, detail="Not Found")
-        candidate = _FRONTEND_DIST / full_path
+        # Resolve canonical paths before serving files: URL decoding and symlinks
+        # must never allow a request to escape the built frontend directory.
+        frontend_root = _FRONTEND_DIST.resolve()
+        try:
+            candidate = (frontend_root / full_path).resolve()
+            if not candidate.is_relative_to(frontend_root):
+                raise HTTPException(status_code=404, detail="Not Found")
+        except (OSError, RuntimeError, ValueError):
+            raise HTTPException(status_code=404, detail="Not Found")
         if full_path and candidate.is_file():
             return _FileResponse(str(candidate))
-        return _FileResponse(str(_FRONTEND_DIST / "index.html"))
+        return _FileResponse(str(frontend_root / "index.html"))

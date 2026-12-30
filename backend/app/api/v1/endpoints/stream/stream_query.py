@@ -188,8 +188,14 @@ async def get_webrtc_url(
             dst_url = f"rtsp://{_media_host}:{_rtsp_port}/{app_name}/{target_stream_id}"
 
             # 使用硬件加速 (尝试 qsv/nvenc，回退到 libx264) 并丢弃 B 帧
-            cmd = f"ffmpeg -rtsp_transport tcp -i {src_url} -c:v libx264 -profile:v baseline -bf 0 -preset ultrafast -tune zerolatency -c:a copy -f rtsp -rtsp_transport tcp {dst_url}"
-            ffmpeg_proxy_manager.start(target_stream_id, cmd)
+            ffmpeg_proxy_manager.start_network(
+                target_stream_id,
+                src_url,
+                dst_url,
+                profile="h264_baseline",
+                expected_input_host=_media_host,
+                expected_output_host=_media_host,
+            )
 
             # 等待转码流上线
             await asyncio.sleep(2.0)

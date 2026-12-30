@@ -24,6 +24,9 @@ from app.services.vod_quality_monitor import vod_quality_monitor
 from app.core.config import settings
 from loguru import logger
 import time
+import asyncio
+import pathlib as _pathlib
+import re as _re
 
 
 router = APIRouter()
@@ -566,14 +569,39 @@ import secrets as _secrets
 
 
 _VOD_MP4_ALLOWED_EXT = {".mp4"}
+_VOD_MP4_TENANT_RE = _re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_VOD_MP4_FILE_RE = _re.compile(r"^[A-Fa-f0-9]{16}\.mp4$")
 
 
 def _vod_mp4_abs_path(tenant_id: str, file_name: str) -> str:
-    """拼接绝对路径并做穿越防护:file_name 必须是服务端生成的相对名。"""
-    safe = str(file_name or "").replace("\\", "/").strip().lstrip("/")
-    if ".." in safe.split("/") or not safe.lower().endswith(".mp4"):
-        raise HTTPException(status_code=400, detail="invalid file name")
-    return _os.path.join(settings.VOD_MP4_DIR, safe)
+    """Resolve a tenant-owned MP4 path and reject traversal and symlink escapes."""
+    tenant = str(tenant_id or "")
+    relative_name = str(file_name or "").replace("\\", "/")
+    parts = relative_name.split("/")
+    if not _VOD_MP4_TENANT_RE.fullmatch(tenant) or len(parts) != 2 or parts[0] != tenant or not _VOD_MP4_FILE_RE.fullmatch(parts[1]):
+        raise HTTPException(status_code=400, detail="invalid MP4 file path")
+
+    root = _pathlib.Path(settings.VOD_MP4_DIR).expanduser().resolve()
+    tenant_root = (root / tenant).resolve()
+    candidate = (tenant_root / parts[1]).resolve()
+    if not tenant_root.is_relative_to(root) or not candidate.is_relative_to(tenant_root):
+        raise HTTPException(status_code=400, detail="invalid MP4 file path")
+    return str(candidate)
+
+
+def _validate_mp4_header(header: bytes) -> None:
+    """Require an ISO-BMFF ftyp box before accepting an uploaded .mp4 file."""
+    if len(header) < 12 or header[4:8] != b"ftyp":
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid MP4 file: missing ftyp signature",
+        )
+    box_size = int.from_bytes(header[:4], "big")
+    if box_size not in (0, 1) and box_size < 16:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid MP4 file: malformed ftyp box",
+        )
 
 
 @router.post("/vod/mp4-channels", tags=["vod"])
@@ -592,42 +620,56 @@ async def create_mp4_vod_channel(
         raise HTTPException(status_code=400, detail="Only .mp4 files are supported")
 
     max_bytes = max(1, int(settings.VOD_MP4_MAX_MB)) * 1024 * 1024
-    tenant_dir = _os.path.join(settings.VOD_MP4_DIR, tenant_id)
-    _os.makedirs(tenant_dir, exist_ok=True)
-
     file_stem = _secrets.token_hex(8)
     rel_name = f"{tenant_id}/{file_stem}{ext}"
-    abs_path = _os.path.join(settings.VOD_MP4_DIR, rel_name)
+    abs_path = _vod_mp4_abs_path(tenant_id, rel_name)
+    _pathlib.Path(abs_path).parent.mkdir(parents=True, exist_ok=True)
 
     size = 0
+    out = None
     try:
-        with open(abs_path, "wb") as out:
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > max_bytes:
-                    raise HTTPException(status_code=413, detail=f"File too large (max {settings.VOD_MP4_MAX_MB} MB)")
-                out.write(chunk)
+        # File IO is offloaded from the event loop; upload reads remain asynchronous.
+        out = await asyncio.to_thread(open, abs_path, "xb")
+        first_chunk = await file.read(1024 * 1024)
+        _validate_mp4_header(first_chunk[:32])
+        if not first_chunk:
+            raise HTTPException(status_code=400, detail="Empty file")
+        size = len(first_chunk)
+        if size > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File too large (max {settings.VOD_MP4_MAX_MB} MB)",
+            )
+        await asyncio.to_thread(out.write, first_chunk)
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File too large (max {settings.VOD_MP4_MAX_MB} MB)",
+                )
+            await asyncio.to_thread(out.write, chunk)
     except HTTPException:
         try:
-            _os.remove(abs_path)
+            await asyncio.to_thread(_os.remove, abs_path)
         except OSError:
             pass
         raise
     except Exception as e:
         try:
-            _os.remove(abs_path)
+            await asyncio.to_thread(_os.remove, abs_path)
         except OSError:
             pass
-        raise HTTPException(status_code=500, detail=f"Save failed: {str(e)[:120]}")
-    if size <= 0:
-        try:
-            _os.remove(abs_path)
-        except OSError:
-            pass
-        raise HTTPException(status_code=400, detail="Empty file")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Save failed: {str(e)[:120]}",
+        ) from e
+    finally:
+        if out is not None:
+            await asyncio.to_thread(out.close)
 
     from app.models.mp4_vod import Mp4VodChannel
 
@@ -641,14 +683,25 @@ async def create_mp4_vod_channel(
         created_by=str(current_user.username or "")[:64],
     )
     db.add(row)
-    await db.commit()
+    try:
+        await db.commit()
+    except Exception as e:
+        await db.rollback()
+        try:
+            await asyncio.to_thread(_os.remove, abs_path)
+        except FileNotFoundError:
+            pass
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to save MP4 channel metadata",
+        ) from e
     await db.refresh(row)
     return {
         "id": row.id,
         "name": row.name,
         "file_size": size,
         "file_size_text": _format_bytes(size),
-        "created_at": None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
     }
 
 

@@ -24,12 +24,15 @@ jobs:
       - name: Validate tables prefix
         shell: bash
         run: |
+          validator="editions/server/backend/scripts/validate_plugin_tables_prefix.py"
+          plugin_root="editions/server/backend/plugin_packages"
+          if [ ! -f "$validator" ] || [ ! -d "$plugin_root" ]; then
+            echo "::notice::Server-edition plugin package sources are not included in this repository checkout; validation skipped."
+            exit 0
+          fi
           if [ "${REQUIRE_PREFIX}" = "true" ]; then
-            python "editions/server/backend/scripts/validate_plugin_tables_prefix.py" \
-              --plugin-root "editions/server/backend/plugin_packages" \
-              --require-prefix
+            python "$validator" --plugin-root "$plugin_root" --require-prefix
           else
-            python "editions/server/backend/scripts/validate_plugin_tables_prefix.py" \
-              --plugin-root "editions/server/backend/plugin_packages"
+            python "$validator" --plugin-root "$plugin_root"
           fi
 

@@ -2619,6 +2619,10 @@ h265WebRtcWarning: '当前为 H.265 码流，部分浏览器可能不支持 WebR
     relatedConfig: '相关配置项'
   },
   plugin: {
+    trustedCodeWarning: '安全提示：插件代码在后端主进程内执行。当前沙箱不是操作系统级隔离；只安装来自可信来源并通过 Ed25519 包签名验证的插件。',
+    packageSignaturePlaceholder: '粘贴插件发布方提供的 Ed25519 包签名（必填）',
+    packageHash: '待签名的 ZIP SHA-256',
+    packageSignatureRequired: '必须提供插件包 Ed25519 签名才能安装',
     deprecated: '已废弃',
     deprecatedDetail: '该插件已废弃，不再建议新安装或新增采购。',
     restricted: '受限',
@@ -2771,7 +2775,7 @@ h265WebRtcWarning: '当前为 H.265 码流，部分浏览器可能不支持 WebR
     loadDataFailed: '插件数据加载失败',
     syncedServerPurchase: '已同步服务器版购买状态，可继续安装已购插件',
     localUploadTitle: '本地上传安装（仅超级管理员）',
-    localUploadDesc: '非商城路径，适用于内测或自建包；对应接口 <code>POST /api/v1/plugins/upload</code>。若开启 <code>PLUGIN_UPGRADE_HOOK_STRICT</code>，升级迁移失败将返回 500，并可在弹窗中查看 <code>upgrade_hook_report</code>。',
+    localUploadDesc: '非商城路径，适用于内测或自建包；对应接口 <code>POST /api/v1/plugins/upload</code>。若开启 <code>PLUGIN_UPGRADE_HOOK_STRICT</code>，升级迁移失败将返回 500，并可在弹窗中查看 <code>upgrade_hook_report</code>。安装前必须提供发布方 Ed25519 包签名，系统会自动计算 ZIP SHA-256。',
     selectZipAndInstall: '选择 .zip 并安装',
     installSuccessListRefresh: '安装成功后下方已装列表将刷新。',
     marketTitle: '插件市场',
@@ -2848,7 +2852,7 @@ h265WebRtcWarning: '当前为 H.265 码流，部分浏览器可能不支持 WebR
     scanTime: '扫描时间：{time}',
     findingsCount: '发现 {count} 项：',
     noSecurityIssues: '未发现安全问题',
-    localUploadDesc: '与插件中心相同接口 <code>POST /api/v1/plugins/upload</code>，可在当前页直接覆盖安装/升级（包内 <code>plugin.json</code> 的 id 可与本页插件不同）。',
+    localUploadDesc: '与插件中心相同接口 <code>POST /api/v1/plugins/upload</code>，可在当前页直接覆盖安装/升级（包内 <code>plugin.json</code> 的 id 可与本页插件不同）。安装前必须提供发布方 Ed25519 包签名，系统会自动计算 ZIP SHA-256。',
     notFound: '未找到该插件'
   },
   pluginRuntime: {

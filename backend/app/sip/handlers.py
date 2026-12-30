@@ -324,91 +324,76 @@ def _issue_digest_nonce() -> str:
 
 async def _validate_digest_replay(auth_params: dict, fallback_user: str) -> tuple[bool, str]:
     """
-    校验 Digest Auth 的 replay protection。
-    在生产环境（APP_ENV=prod/production）默认启用严格模式：
-    1. nonce 格式校验：必须是 "timestamp:random:hmac_sig" 三段式
-    2. nonce 过期检查：超过 _DIGEST_NONCE_TTL_SECONDS 则拒绝（stale nonce）
-    3. nc 重放检查：同一 (user, nonce) 的 nc 值不能比记录的更小
-    4. nonce 签名校验：hmac(secret, timestamp:random) == sig
-    非生产环境默认宽松，仅警告，不阻断。
+    Validate SIP Digest nonce and replay protection.
+
+    SIP_AUTH_RELAXED relaxes only the nonce-count replay decision. Nonce
+    structure, timestamp bounds, HMAC signature, nc syntax and backend errors
+    remain fail-closed. SIP_AUTH_ALLOW_STALE_NONCE is a separate high-risk
+    compatibility switch and is disabled by default.
     """
-    # default to strict mode for all environments, not just production
-    # 消除_strict=None后立即if _strict is None的冗余逻辑
-    _relaxed = settings.SIP_AUTH_RELAXED
-    _strict = not _relaxed
+    relaxed_nc = bool(getattr(settings, "SIP_AUTH_RELAXED", False))
+    allow_stale_nonce = bool(getattr(settings, "SIP_AUTH_ALLOW_STALE_NONCE", False))
+    nonce = str(auth_params.get("nonce") or "")
+    nc = str(auth_params.get("nc") or "00000001")
+    user = str(auth_params.get("username") or fallback_user or "")
 
-    # W-10 SIP_AUTH_RELAXED模式下保留nonce过期和HMAC签名校验，仅放宽nc重放检查
-    nonce: str = str(auth_params.get("nonce") or "")
-    nc: str = str(auth_params.get("nc") or "00000001")
-    user: str = str(auth_params.get("username") or fallback_user or "")
-
-    # 1. 格式检查：三段式 timestamp:random:signature
+    # 1. Strict nonce structure: timestamp:16-hex-random:64-hex-HMAC.
     parts = nonce.split(":")
     if len(parts) != 3:
-        if _strict:
-            return False, "invalid nonce format"
-        logger.warning(f"[DigestAuth] nonce format invalid (not 3 parts), allowing in non-strict mode: {nonce[:32]}...")
-        return True, ""
-
+        return False, "invalid nonce format"
     ts_str, rnd, sig = parts
+    if not ts_str or any(ch not in "0123456789" for ch in ts_str) or len(rnd) != 16 or any(ch not in "0123456789abcdefABCDEF" for ch in rnd):
+        return False, "invalid nonce format"
+    if len(sig) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in sig):
+        return False, "invalid nonce signature format"
     try:
         ts = int(ts_str)
     except ValueError:
-        if _strict:
-            return False, "invalid nonce timestamp"
-        logger.warning("[DigestAuth] nonce timestamp not integer, allowing in non-strict mode")
-        return True, ""
+        return False, "invalid nonce timestamp"
+    if ts <= 0:
+        return False, "invalid nonce timestamp"
 
-    # 2. 时间戳过期检查（relaxed模式下也保留）
+    # 2. Timestamp bounds are always checked; stale nonce relaxation is separate.
     current_ts = int(time.time())
-    if current_ts - ts > _DIGEST_NONCE_TTL_SECONDS:
-        reason = "stale nonce"
-        logger.warning(f"[DigestAuth] stale nonce (age={current_ts - ts}s > {_DIGEST_NONCE_TTL_SECONDS}s)")
-        # FIX: [2026-07-16] relaxed 模式下放宽 stale nonce 检查，仅警告不阻断。
-        # 原问题：即使 SIP_AUTH_RELAXED=true，stale nonce 仍无条件拒绝，部分 GB28181 设备
-        # 不正确处理 stale=true 参数会直接放弃注册。relaxed 模式应允许过期 nonce。
-        if _strict:
-            return False, reason
-        logger.warning("[DigestAuth] stale nonce allowed in non-strict mode (SIP_AUTH_RELAXED=true)")
-        return True, ""
+    if ts > current_ts + 30:
+        return False, "nonce timestamp is in the future"
+    nonce_age = current_ts - ts
+    if nonce_age > _DIGEST_NONCE_TTL_SECONDS:
+        if not allow_stale_nonce:
+            return False, "stale nonce"
+        logger.error(
+            "[DigestAuth] HIGH RISK: stale nonce accepted because SIP_AUTH_ALLOW_STALE_NONCE=true (age={}s)",
+            nonce_age,
+        )
 
-    # 3. HMAC 签名校验：确保 nonce 是我们签发的（relaxed模式下也保留）
-    # FIXED-P0: 优先使用 SIP_NONCE_SECRET，与 auth.py generate_nonce() 保持一致
-    secret = (settings.SIP_NONCE_SECRET or "").encode("utf-8", errors="ignore")
+    # 3. HMAC signature is mandatory in every mode.
+    secret = str(getattr(settings, "SIP_NONCE_SECRET", "") or "").encode("utf-8", errors="ignore")
     if not secret:
-        secret = (settings.SECRET_KEY or "").encode("utf-8", errors="ignore")
-    if not secret or secret == b"":
-        logger.warning("[DigestAuth] SECRET_KEY is empty, cannot verify nonce HMAC signature reliably")
-        return False, "SECRET_KEY not configured, cannot verify nonce signature"
+        secret = str(getattr(settings, "SECRET_KEY", "") or "").encode("utf-8", errors="ignore")
+    if not secret:
+        logger.error("[DigestAuth] no secret configured for nonce HMAC verification")
+        return False, "nonce signature secret is not configured"
     msg = f"{ts}:{rnd}".encode("utf-8")
     expected_sig = hmac.new(secret, msg, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(sig, expected_sig):
+    if not hmac.compare_digest(sig.lower(), expected_sig):
         logger.warning("[DigestAuth] nonce HMAC mismatch (possible replay attack)")
-        return False, "nonce signature mismatch (possible replay attack)"
+        return False, "nonce signature mismatch"
 
-    # 4. nc（nonce count）重放检查（relaxed模式下放宽）
-    try:
-        nc_val = int(nc, 16)
-    except ValueError:
-        if _strict:
-            return False, "invalid nc format"
-        logger.warning(f"[DigestAuth] nc not hex integer: {nc}, allowing in non-strict mode")
-        return True, ""
-
+    # 4. nc syntax is always strict; only a confirmed replay may be relaxed.
+    if len(nc) != 8 or any(ch not in "0123456789abcdefABCDEF" for ch in nc):
+        return False, "invalid nc format"
+    nc_val = int(nc, 16)
     try:
         backend = get_sip_state_backend()
-        nc_valid = await backend.check_nonce_nc(str(user), str(nonce), int(nc_val))
+        nc_valid = await backend.check_nonce_nc(user, nonce, nc_val)
         if not nc_valid:
-            reason = f"nc replay: received {nc_val}"
-            if _strict:
-                return False, "replay_detected"
-            logger.warning(f"[DigestAuth] {reason}, allowing in non-strict mode")
-            return True, ""
-    except Exception as e:
-        if _strict:
-            logger.error(f"[DigestAuth] replay check backend failure (fail-close): {e}")
-            return False, "replay_check_backend_unavailable"
-        logger.warning(f"Digest replay check failed (non-strict, allowing): {e}")
+            if relaxed_nc:
+                logger.warning("[DigestAuth] nc replay accepted because SIP_AUTH_RELAXED=true: {}", nc_val)
+                return True, ""
+            return False, "replay_detected"
+    except Exception as exc:
+        logger.error("[DigestAuth] replay check backend failure (fail-closed): {}", exc)
+        return False, "replay_check_backend_unavailable"
 
     return True, ""
 

@@ -12,6 +12,7 @@ import base64
 import hashlib
 import hmac
 import json
+import secrets
 import time
 from typing import Any
 
@@ -131,6 +132,7 @@ def issue_embed_token(tenant_id: str, channel_id: str, ttl_hours: int, issued_by
         "tenant": str(tenant_id or "default"),
         "channel": str(channel_id or ""),
         "by": str(issued_by or "")[:64],
+        "jti": secrets.token_urlsafe(18),
         "exp": exp,
     }
     raw = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")

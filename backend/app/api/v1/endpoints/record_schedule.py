@@ -517,8 +517,8 @@ async def force_start_schedule(
         from app.services.recording_guard import find_channel_live_stream
 
         stream = await find_channel_live_stream(stream) or stream
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Live stream name lookup failed during forced recording start: {}", exc)
     proxy_host, proxy_http_port, proxy_secret = await _select_media_node(db)
     now = datetime.now(timezone.utc)
     minutes = max(1, min(int(payload.minutes or 60), 24 * 60))
@@ -630,8 +630,8 @@ async def force_stop_schedule(
         from app.services.recording_guard import find_channel_live_stream
 
         stream = await find_channel_live_stream(stream) or stream
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Live stream name lookup failed during forced recording stop: {}", exc)
     proxy_host, proxy_http_port, proxy_secret = await _select_media_node(db)
     now = datetime.now(timezone.utc)
     minutes = max(1, min(int(payload.minutes or 10), 24 * 60))

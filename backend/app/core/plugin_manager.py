@@ -1,6 +1,7 @@
 from typing import Any, Callable, Dict, List
 import asyncio
 import contextlib
+from contextvars import ContextVar
 import importlib
 import inspect
 import json
@@ -258,37 +259,22 @@ def _is_direct_plugin_caller(frame, pid: str) -> bool:
     return False
 
 
-_sandbox_guard_lock = threading.Lock()  # 改为threading.Lock，_load_module是sync函数不能用async with
-# FIXED-P0: 模块级 reentrancy 计数器，所有 sandbox guard 共享
-# 防止 _guarded 调用 orig() 时 orig 内部又触发其他 guarded builtin 导致无限递归
-# 之前每个 _guarded 用独立的 threading.local() 无法感知其他 guard 的递归
-_sandbox_reentrancy_depth: int = 0
-
-
-_PLUGIN_WRITABLE_ROOTS_CACHE: dict | None = None
+_sandbox_guard_lock = threading.Lock()  # _load_module is synchronous
+# Context-local recursion depth prevents cross-request/thread/task guard bypasses.
+_sandbox_reentrancy_depth: ContextVar[int] = ContextVar(
+    "plugin_sandbox_reentrancy_depth",
+    default=0,
+)
 
 
 def _is_writable_plugin_path(target: str, pid: str) -> bool:
-    """运行期写文件白名单：<backend>/data/** 与插件自身目录 plugins/<pid>/**。"""
-    global _PLUGIN_WRITABLE_ROOTS_CACHE
+    """Only allow a plugin to write inside its own dedicated plugins/<id>/data directory."""
     try:
         backend_root = Path(__file__).resolve().parents[2]
-        roots = _PLUGIN_WRITABLE_ROOTS_CACHE
-        if roots is None:
-            roots = [
-                str((backend_root / "data").resolve()),
-                str((backend_root / "plugins").resolve()),
-            ]
-            _PLUGIN_WRITABLE_ROOTS_CACHE = roots
-        resolved = str(Path(target).resolve())
-        # 插件自身目录优先（防其他插件目录写入）；data 目录整体放行
-        own = str((backend_root / "plugins" / pid).resolve())
-        if resolved.startswith(own):
-            return True
-        if resolved.startswith(roots[0]):
-            return True
-        return False
-    except Exception:
+        own_data_root = (backend_root / "plugins" / pid / "data").resolve()
+        resolved = Path(target).resolve()
+        return resolved.is_relative_to(own_data_root)
+    except (OSError, RuntimeError, ValueError):
         return False
 
 
@@ -310,17 +296,17 @@ def _install_plugin_sandbox_builtin_guard(plugin_id: str) -> dict:
                 _inspect_ref = inspect
 
                 def _guarded_open(*args, **kwargs):
-                    global _sandbox_reentrancy_depth
                     _frame = _inspect_ref.currentframe()
                     _caller = _frame.f_back if _frame else None
+                    _depth = _sandbox_reentrancy_depth.get()
                     # FIX: [2026-08-22 PN] 沙箱模块级绕过修复：插件模块级代码在
                     # importlib 的 exec() 内执行时 depth>0，原实现无条件放行 →
                     # 模块级 open('w') 可绕过沙箱。现 depth>0 仅当直接调用方为
                     # 内部模块（import 机制正常加载路径，如 encodings 惰性加载）
                     # 时豁免；插件模块级调用仍走下方检查。
-                    if _sandbox_reentrancy_depth > 0 and (_caller is None or _is_internal_caller(_caller.f_globals.get("__name__", ""), _caller)):
+                    if _depth > 0 and (_caller is None or _is_internal_caller(_caller.f_globals.get("__name__", ""), _caller)):
                         return orig(*args, **kwargs)
-                    _sandbox_reentrancy_depth += 1
+                    _token = _sandbox_reentrancy_depth.set(_depth + 1)
                     try:
                         if not _is_direct_plugin_caller(_caller, pid):
                             return orig(*args, **kwargs)
@@ -332,9 +318,8 @@ def _install_plugin_sandbox_builtin_guard(plugin_id: str) -> dict:
                                 mode = str(kwargs["mode"])
                             _wants_write = "+" in mode or mode.replace("b", "") != "r"
                             if _wants_write:
-                                # FIXED: [2026-10-11] 官方插件需要运行期写文件（巡检报告/上传状态）。
-                                # 放行到两类白名单目录：<backend>/data/** 与插件自身目录 plugins/<pid>/**；
-                                # 其余路径仍一律拦截。
+                                # Plugins may write only to their own dedicated plugins/<pid>/data/** directory.
+                                # Host data and other plugins' directories are never writable from plugin code.
                                 _target = str(args[0]) if args else ""
                                 if _target and _is_writable_plugin_path(_target, pid):
                                     return orig(*args, **kwargs)
@@ -357,7 +342,7 @@ def _install_plugin_sandbox_builtin_guard(plugin_id: str) -> dict:
                         except Exception:
                             return orig(*args, **kwargs)
                     finally:
-                        _sandbox_reentrancy_depth -= 1
+                        _sandbox_reentrancy_depth.reset(_token)
 
                 return _guarded_open
 
@@ -370,38 +355,20 @@ def _install_plugin_sandbox_builtin_guard(plugin_id: str) -> dict:
                 _inspect_ref = inspect
 
                 def _guarded_import(*args, **kwargs):
-                    global _sandbox_reentrancy_depth
-                    # __import__ 保留完整 depth 豁免：import 机制加载路径需要
-                    if _sandbox_reentrancy_depth > 0:
+                    frame = _inspect_ref.currentframe()
+                    caller = frame.f_back if frame else None
+                    depth = _sandbox_reentrancy_depth.get()
+                    if depth > 0 and (caller is None or _is_internal_caller(caller.f_globals.get("__name__", ""), caller)):
                         return orig(*args, **kwargs)
-                    _sandbox_reentrancy_depth += 1
+                    token = _sandbox_reentrancy_depth.set(depth + 1)
                     try:
-                        frame = _inspect_ref.currentframe()
-                        plugin_caller = _is_direct_plugin_caller(frame.f_back, pid)
-                        if plugin_caller:
-                            # FIXED: [2026-10-11] 放行「目标模块已在 sys.modules 且不在黑名单」的
-                            # 良性运行期 import——官方插件的真实路径依赖它（如 datetime.strftime
-                            # 在 C 层触发的懒 import）。黑名单模块即使已缓存仍然拦截，
-                            # 与加载期（meta_path hook 只拦黑名单）安全口径一致。
-                            _mod_name = str(args[0]) if args else ""
-                            _mod_top = _mod_name.split(".")[0] if _mod_name else ""
-                            if _mod_name and _mod_name not in _PLUGIN_SANDBOX_BLOCKED_MODULES and _mod_top not in _PLUGIN_SANDBOX_BLOCKED_MODULES:
-                                # 与加载期同口径：非黑名单模块放行（含 concurrent.futures.thread
-                                # 等 PEP 562 懒加载的 stdlib 子模块）；黑名单模块即使已缓存仍拦
-                                return orig(*args, **kwargs)
-                            # FIX: [2026-08-22 P2] 安全设计：插件上下文中的其余运行期 import 一律拦截。
-                            # 不能因 import hook 在位而放行走 meta_path —— 常见危险模块
-                            # （socket/ssl/subprocess 等）在宿主进程已缓存在 sys.modules，
-                            # 缓存命中根本不经过 meta_path finder，放行即绕过黑名单。
-                            # vendor 依赖应在模块加载期导入（加载路径经 hook 校验 + vendor
-                            # 目录注入 sys.path），运行期请使用插件 SDK 的受控 API。
+                        if _is_direct_plugin_caller(caller, pid):
                             raise RuntimeError(
-                                f"[Sandbox] Plugin '{pid}' attempted to call blocked builtin function '__import__()', "
-                                f"which is in the dangerous API blacklist and has been blocked by runtime sandbox"  # i18n
+                                f"[Sandbox] Plugin '{pid}' attempted runtime import; runtime imports are blocked by the plugin sandbox"
                             )
                         return orig(*args, **kwargs)
                     finally:
-                        _sandbox_reentrancy_depth -= 1
+                        _sandbox_reentrancy_depth.reset(token)
 
                 return _guarded_import
 
@@ -412,8 +379,8 @@ def _install_plugin_sandbox_builtin_guard(plugin_id: str) -> dict:
             _inspect_ref = inspect
 
             def _guarded(*args, **kwargs):
-                global _sandbox_reentrancy_depth
-                if _sandbox_reentrancy_depth > 0:
+                depth = _sandbox_reentrancy_depth.get()
+                if depth > 0:
                     # FIX: [2026-08-22 PN] 沙箱模块级绕过修复（eval/exec）：
                     # depth>0 不再无条件放行——插件模块级 eval/exec 在 importlib 的
                     # exec() 内执行（depth>0），原实现全部绕过。现仅当直接调用方为
@@ -425,7 +392,7 @@ def _install_plugin_sandbox_builtin_guard(plugin_id: str) -> dict:
                     caller = frame.f_back if frame else None
                     if caller is None or _is_internal_caller(caller.f_globals.get("__name__", ""), caller):
                         return orig(*args, **kwargs)
-                _sandbox_reentrancy_depth += 1
+                token = _sandbox_reentrancy_depth.set(depth + 1)
                 try:
                     frame = _inspect_ref.currentframe()
                     plugin_caller = _is_direct_plugin_caller(frame.f_back, pid)
@@ -436,7 +403,7 @@ def _install_plugin_sandbox_builtin_guard(plugin_id: str) -> dict:
                         )
                     return orig(*args, **kwargs)
                 finally:
-                    _sandbox_reentrancy_depth -= 1
+                    _sandbox_reentrancy_depth.reset(token)
 
             return _guarded
 

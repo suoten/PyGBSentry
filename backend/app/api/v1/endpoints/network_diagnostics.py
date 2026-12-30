@@ -34,31 +34,67 @@ _PRIVATE_NETWORKS = [
 ]
 
 
-def _is_private_host(host: str) -> bool:
-    """检查 host 是否解析到内网保留地址，防止 SSRF。"""
+_HOSTNAME_RE = re.compile(
+    r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*\.?$"
+)
+
+
+def _is_forbidden_ip(value: str) -> bool:
     try:
-        addr_info = socket.getaddrinfo(host, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
-    except socket.gaierror:
-        return False
-    for family, _type, _proto, _canon, sockaddr in addr_info:
-        ip_str = sockaddr[0]
-        try:
-            ip = ipaddress.ip_address(ip_str)
-        except ValueError:
-            continue
-        for net in _PRIVATE_NETWORKS:
-            if ip in net:
-                return True
-    return False
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return True
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return not address.is_global
+
+
+def _is_private_host(host: str) -> bool:
+    """Reject malformed, unresolvable, and non-public destinations."""
+    value = str(host or "").strip()
+    if not value or value.startswith("-"):
+        return True
+    try:
+        ipaddress.ip_address(value)
+        return _is_forbidden_ip(value)
+    except ValueError:
+        if not _HOSTNAME_RE.fullmatch(value):
+            return True
+    try:
+        answers = socket.getaddrinfo(value, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
+    except OSError:
+        return True
+    return not answers or any(_is_forbidden_ip(item[4][0]) for item in answers)
+
+
+async def _resolve_public_host(host: str) -> str:
+    """Resolve asynchronously and pin a public IP to prevent DNS rebinding."""
+    value = str(host or "").strip()
+    if not value or value.startswith("-"):
+        raise HTTPException(status_code=400, detail="Invalid host format")
+    try:
+        address = ipaddress.ip_address(value)
+        if _is_forbidden_ip(str(address)):
+            raise HTTPException(status_code=400, detail="Private/reserved targets are not allowed")
+        return str(address)
+    except ValueError:
+        if not _HOSTNAME_RE.fullmatch(value):
+            raise HTTPException(status_code=400, detail="Invalid host format")
+    loop = asyncio.get_running_loop()
+    try:
+        answers = await loop.getaddrinfo(value, None, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail="Target host could not be resolved") from exc
+    addresses = list(dict.fromkeys(item[4][0] for item in answers))
+    if not addresses or any(_is_forbidden_ip(item) for item in addresses):
+        raise HTTPException(status_code=400, detail="Target host resolves to a private/reserved address")
+    return addresses[0]
 
 
 def _validate_host(host: str) -> None:
-    """校验 host 参数，拒绝内网保留地址以防止 SSRF。"""
+    """Synchronous guard for legacy callers; DNS failures are rejected."""
     if _is_private_host(host):
-        raise HTTPException(
-            status_code=400,
-            detail="Target host resolves to a private/reserved address, which is not allowed",
-        )
+        raise HTTPException(status_code=400, detail="Invalid or non-public target host")
 
 
 # 缺少网络层诊断工具，仅依赖 SIP 信令层追踪无法定位网络故障
@@ -80,13 +116,12 @@ async def ping_diagnosis(
     current_user: User = Depends(deps.require_roles(["admin"])),
 ):
     """Ping a host and return statistics."""
-    # 实现网络层 Ping 诊断
-    _validate_host(host)
+    target_ip = await _resolve_public_host(host)
 
     if _IS_WINDOWS:
-        cmd = ["ping", "-n", str(count), "-w", str(timeout * 1000), host]
+        cmd = ["ping", "-n", str(count), "-w", str(timeout * 1000), target_ip]
     else:
-        cmd = ["ping", "-c", str(count), "-W", str(timeout), host]
+        cmd = ["ping", "-c", str(count), "-W", str(timeout), "--", target_ip]
 
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -96,6 +131,9 @@ async def ping_diagnosis(
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=count * timeout + 10)
     except asyncio.TimeoutError:
+        if "proc" in locals() and proc.returncode is None:
+            proc.kill()
+            await proc.wait()
         raise HTTPException(status_code=504, detail="Ping command timed out")
     except FileNotFoundError:
         raise HTTPException(status_code=500, detail="ping command not found on server")
@@ -188,13 +226,12 @@ async def traceroute_diagnosis(
     current_user: User = Depends(deps.require_roles(["admin"])),
 ):
     """Traceroute to a host."""
-    # 实现网络层 Traceroute 诊断
-    _validate_host(host)
+    target_ip = await _resolve_public_host(host)
 
     if _IS_WINDOWS:
-        cmd = ["tracert", "-h", str(max_hops), "-w", str(timeout * 1000), host]
+        cmd = ["tracert", "-h", str(max_hops), "-w", str(timeout * 1000), target_ip]
     else:
-        cmd = ["traceroute", "-m", str(max_hops), "-w", str(timeout), host]
+        cmd = ["traceroute", "-m", str(max_hops), "-w", str(timeout), "--", target_ip]
 
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -204,6 +241,9 @@ async def traceroute_diagnosis(
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=max_hops * timeout + 30)
     except asyncio.TimeoutError:
+        if "proc" in locals() and proc.returncode is None:
+            proc.kill()
+            await proc.wait()
         raise HTTPException(status_code=504, detail="Traceroute command timed out")
     except FileNotFoundError:
         # Linux 可能未安装 traceroute
@@ -278,13 +318,12 @@ async def port_probe(
     current_user: User = Depends(deps.require_roles(["admin"])),
 ):
     """Probe if a TCP port is open."""
-    # 实现端口探测，使用 asyncio.open_connection 测试 TCP 连通性
-    _validate_host(host)
+    target_ip = await _resolve_public_host(host)
 
     start = asyncio.get_running_loop().time()
     try:
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port),
+            asyncio.open_connection(target_ip, port),
             timeout=timeout,
         )
         elapsed_ms = round((asyncio.get_running_loop().time() - start) * 1000, 2)
@@ -333,8 +372,8 @@ async def sip_server_probe(
     current_user: User = Depends(deps.require_roles(["admin"])),
 ):
     """Probe SIP server by sending OPTIONS request."""
-    # 实现 SIP 服务探测，发送 SIP OPTIONS 请求并等待响应
-    _validate_host(host)
+    # Resolve once and use the pinned public IP for both SIP payload and transport.
+    target_ip = await _resolve_public_host(host)
 
     branch = f"z9hG4bK-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
     sip_options = (
@@ -354,10 +393,10 @@ async def sip_server_probe(
     try:
         if transport.lower() == "udp":
             # UDP: 使用 asyncio Datagram
-            result = await _sip_probe_udp(host, port, sip_options.encode(), timeout)
+            result = await _sip_probe_udp(target_ip, port, sip_options.encode(), timeout)
         else:
             # TCP: 使用 asyncio.open_connection
-            result = await _sip_probe_tcp(host, port, sip_options.encode(), timeout)
+            result = await _sip_probe_tcp(target_ip, port, sip_options.encode(), timeout)
 
         elapsed_ms = round((asyncio.get_running_loop().time() - start) * 1000, 2)
         result["latency_ms"] = elapsed_ms
@@ -482,12 +521,12 @@ async def media_server_probe(
     current_user: User = Depends(deps.require_roles(["admin"])),
 ):
     """Probe media server (ZLMediaKit) by calling getServerConfig API."""
-    # 实现流媒体服务探测，调用 ZLM /index/api/getServerConfig API 测试连通性
-    _validate_host(host)
+    # Resolve once and pin the destination to prevent DNS rebinding.
+    target_ip = await _resolve_public_host(host)
 
     import aiohttp
 
-    url = f"http://{host}:{http_port}/index/api/getServerConfig"
+    url = f"http://{target_ip}:{http_port}/index/api/getServerConfig"
     # FIX [2026-07-17 P1-D1]: secret 通过 POST body 传递
     form_data = {"secret": secret} if secret else {}
 
@@ -576,8 +615,8 @@ async def _tcp_probe(host: str, port: int, timeout: float = 2.5) -> tuple[bool, 
         writer.close()
         try:
             await writer.wait_closed()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("TCP probe writer close failed: {}", exc)
         return True, elapsed, ""
     except asyncio.TimeoutError:
         return False, round((asyncio.get_running_loop().time() - start) * 1000, 1), "timeout"
@@ -1161,29 +1200,52 @@ async def deployment_check(
     )
 
     # 8. 安全基线(只报状态,不泄露密钥值)
-    sec_ok = bool(_settings.SECRET_KEY)
+    secret_configured = bool(_settings.SECRET_KEY)
     docs_exposed = bool(_settings.ENABLE_OPENAPI_DOCS)
-    sec_detail_zh = f"SECRET_KEY: {'已配置' if sec_ok else '未配置'}; API 文档: {'生产环境暴露(不推荐)' if docs_exposed else '已关闭'}; CORS origins: {len(_settings.BACKEND_CORS_ORIGINS or [])} 条"
-    sec_detail_en = f"SECRET_KEY: {'set' if sec_ok else 'missing'}; API docs: {'exposed (not recommended)' if docs_exposed else 'disabled'}; CORS origins: {len(_settings.BACKEND_CORS_ORIGINS or [])}"
-    sec_hint_zh = (
-        ""
-        if sec_ok and not docs_exposed
-        else ("" if sec_ok else "SECRET_KEY 未配置会在生产环境拒绝启动。")
-        + ("ENABLE_OPENAPI_DOCS 在生产环境建议关闭,避免接口枚举。" if docs_exposed else "")
+    sip_relaxed = bool(getattr(_settings, "SIP_AUTH_RELAXED", False))
+    sip_stale_nonce = bool(getattr(_settings, "SIP_AUTH_ALLOW_STALE_NONCE", False))
+    sec_ok = secret_configured and not docs_exposed and not sip_relaxed and not sip_stale_nonce
+    sec_detail_zh = (
+        f"SECRET_KEY: {'已配置' if secret_configured else '未配置'}; "
+        f"API 文档: {'生产环境暴露(不推荐)' if docs_exposed else '已关闭'}; "
+        f"CORS origins: {len(_settings.BACKEND_CORS_ORIGINS or [])} 条; "
+        f"SIP_AUTH_RELAXED: {'开启(放宽 nc 重放检查)' if sip_relaxed else '关闭'}; "
+        f"SIP_AUTH_ALLOW_STALE_NONCE: {'开启(高危)' if sip_stale_nonce else '关闭'}"
     )
+    sec_detail_en = (
+        f"SECRET_KEY: {'set' if secret_configured else 'missing'}; "
+        f"API docs: {'exposed (not recommended)' if docs_exposed else 'disabled'}; "
+        f"CORS origins: {len(_settings.BACKEND_CORS_ORIGINS or [])}; "
+        f"SIP_AUTH_RELAXED: {'enabled (nc replay bypass)' if sip_relaxed else 'disabled'}; "
+        f"SIP_AUTH_ALLOW_STALE_NONCE: {'enabled (high risk)' if sip_stale_nonce else 'disabled'}"
+    )
+    sec_hints_zh = []
+    sec_hints_en = []
+    if not secret_configured:
+        sec_hints_zh.append("SECRET_KEY 未配置会在生产环境拒绝启动。")
+        sec_hints_en.append("SECRET_KEY missing refuses boot in production.")
+    if docs_exposed:
+        sec_hints_zh.append("ENABLE_OPENAPI_DOCS 在生产环境建议关闭,避免接口枚举。")
+        sec_hints_en.append("ENABLE_OPENAPI_DOCS is recommended off in production (endpoint enumeration).")
+    if sip_relaxed:
+        sec_hints_zh.append("SIP_AUTH_RELAXED=true 会允许 nonce-count 重放,生产环境建议关闭。")
+        sec_hints_en.append("SIP_AUTH_RELAXED=true bypasses nonce-count replay checks; disable it in production.")
+    if sip_stale_nonce:
+        sec_hints_zh.append("SIP_AUTH_ALLOW_STALE_NONCE=true 会接受过期 nonce,显著扩大重放窗口,生产环境必须关闭。")
+        sec_hints_en.append("SIP_AUTH_ALLOW_STALE_NONCE=true accepts expired nonces and expands the replay window; disable it in production.")
+    sec_hint_zh = " ".join(sec_hints_zh)
+    sec_hint_en = " ".join(sec_hints_en)
     items.append(
         _diag_item(
             "security_baseline",
-            sec_ok and not docs_exposed,
+            sec_ok,
             "安全基线",
             "Security baseline",
             sec_detail_zh,
             sec_detail_en,
             sec_hint_zh,
-            "SECRET_KEY missing refuses boot in production."
-            if not sec_ok
-            else ("ENABLE_OPENAPI_DOCS is recommended off in production (endpoint enumeration)." if docs_exposed else ""),
-            severity=("ok" if sec_ok and not docs_exposed else "warn"),
+            sec_hint_en,
+            severity=("ok" if sec_ok else "warn"),
         )
     )
 

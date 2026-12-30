@@ -2619,6 +2619,10 @@ h265WebRtcWarning: 'H.265 stream detected. Some browsers may not support H.265 v
     relatedConfig: 'Related Config'
   },
   plugin: {
+    trustedCodeWarning: 'Security notice: plugins execute inside the backend process. This is not an OS-level sandbox; install only trusted plugins with a valid Ed25519 package signature.',
+    packageSignaturePlaceholder: 'Paste the Ed25519 package signature from the plugin publisher (required)',
+    packageHash: 'ZIP SHA-256 to be signed',
+    packageSignatureRequired: 'An Ed25519 package signature is required to install plugins',
     deprecated: 'Deprecated',
     deprecatedDetail: 'This plugin is deprecated, new installations or purchases are not recommended.',
     restricted: 'Restricted',
@@ -2771,7 +2775,7 @@ h265WebRtcWarning: 'H.265 stream detected. Some browsers may not support H.265 v
     loadDataFailed: 'Failed to load plugin data',
     syncedServerPurchase: 'Server purchase synced, you can continue installing purchased plugins',
     localUploadTitle: 'Local Upload Install (Super Admin Only)',
-    localUploadDesc: 'Non-marketplace path, for internal testing or self-built packages; corresponds to API <code>POST /api/v1/plugins/upload</code>. If <code>PLUGIN_UPGRADE_HOOK_STRICT</code> is enabled, upgrade migration failure will return 500, and <code>upgrade_hook_report</code> can be viewed in the dialog.',
+    localUploadDesc: 'Non-marketplace path, for internal testing or self-built packages; corresponds to API <code>POST /api/v1/plugins/upload</code>. If <code>PLUGIN_UPGRADE_HOOK_STRICT</code> is enabled, upgrade migration failure will return 500, and <code>upgrade_hook_report</code> can be viewed in the dialog. An Ed25519 package signature from the publisher is required; ZIP SHA-256 is calculated automatically.',
     selectZipAndInstall: 'Select .zip and Install',
     installSuccessListRefresh: 'Installed list below will refresh after successful installation.',
     marketTitle: 'Plugin Marketplace',
@@ -2848,7 +2852,7 @@ h265WebRtcWarning: 'H.265 stream detected. Some browsers may not support H.265 v
     scanTime: 'Scan time: {time}',
     findingsCount: '{count} findings:',
     noSecurityIssues: 'No security issues found',
-    localUploadDesc: 'Same interface as the plugin center <code>POST /api/v1/plugins/upload</code>; you can directly overwrite install/upgrade on this page (the id in <code>plugin.json</code> inside the package may differ from the plugin on this page).',
+    localUploadDesc: 'Same interface as the plugin center <code>POST /api/v1/plugins/upload</code>; you can directly overwrite install/upgrade on this page (the id in <code>plugin.json</code> inside the package may differ from the plugin on this page). An Ed25519 package signature from the publisher is required; ZIP SHA-256 is calculated automatically.',
     notFound: 'Plugin not found'
   },
   pluginRuntime: {

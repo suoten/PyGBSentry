@@ -2,14 +2,14 @@
 
 解决 wvp #2033/#1846 类 iframe 嵌入痛点:
     * POST /links   —— 登录用户为通道生成**长周期 HMAC 嵌入令牌**(仅绑定通道,
-                       不含密钥;默认最长 7 天,可配置)与嵌入页地址 + iframe 代码;
+                       不含密钥;默认最长 24 小时,可配置)与嵌入页地址 + iframe 代码;
     * POST /resolve —— 嵌入页用令牌换发短周期(300s)播放地址:按需触发 SIP 点播,
                        等流就绪后返回带一次性 playToken 的 flv/hls 等 URL。
     * GET  /embed/play(挂在 main.py 根路由)—— 极简无框播放页(可被第三方 iframe 嵌入,
                        安全头中间件对该路径豁免 X-Frame-Options)。
 
 安全模型:嵌入令牌 scope=embed,与点播令牌隔离;resolve 换发的点播令牌仍是 300s
-短周期,泄漏窗口有限;令牌吊销可通过更换 SECRET_KEY 或后续引入 Redis 黑名单。
+短周期,泄漏窗口有限;新令牌可通过 embed_token_revocations 表按 JTI 持久吊销;旧版无 JTI 令牌仅能等待原有效期结束。
 """
 
 from __future__ import annotations
@@ -25,9 +25,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
 from app.core.config import settings
+from app.core.embed_security import validated_embed_public_base
 from app.core.play_token import issue_embed_token, issue_play_token, verify_embed_token
 from app.db.session import get_db
 from app.models.asset import Asset
+from app.models.embed_token_revocation import EmbedTokenRevocation
 from app.models.resource import Resource
 from app.models.user import User
 
@@ -42,6 +44,25 @@ class EmbedLinkRequest(BaseModel):
 
 class EmbedResolveRequest(BaseModel):
     token: str
+
+
+class EmbedRevokeRequest(BaseModel):
+    token: str
+
+
+async def _ensure_embed_token_not_revoked(db: AsyncSession, claims: dict) -> None:
+    jti = str(claims.get("jti") or "").strip()
+    if not jti:
+        # Legacy tokens remain valid until their original expiry, but cannot be
+        # individually revoked. All newly issued tokens include a JTI.
+        return
+    try:
+        revoked = await db.get(EmbedTokenRevocation, jti)
+    except Exception as exc:
+        logger.error("Embed token revocation lookup failed: {}", exc)
+        raise HTTPException(status_code=503, detail="Embed token verification temporarily unavailable") from exc
+    if revoked is not None:
+        raise HTTPException(status_code=401, detail="Embed token has been revoked")
 
 
 @router.post("/links")
@@ -63,16 +84,24 @@ async def create_embed_link(
     resource = (await db.execute(stmt.limit(1))).scalars().first()
     if not resource:
         raise HTTPException(status_code=404, detail="Channel not found")
+    # A superuser may create a link for another tenant's channel. Bind the
+    # token to the resource's tenant, not the issuer's default tenant.
+    tenant_id = str(resource.tenant_id or tenant_id)
 
-    max_hours = max(1, int(settings.STREAM_EMBED_MAX_TTL_HOURS or 168))
+    max_hours = max(1, int(settings.STREAM_EMBED_MAX_TTL_HOURS or 24))
     ttl_hours = max(1, min(int(payload.ttl_hours or 24), max_hours))
     token, exp = issue_embed_token(tenant_id, str(resource.gb_id), ttl_hours, issued_by=current_user.username or "")
 
-    base = str(settings.STREAM_EMBED_PUBLIC_BASE_URL or "").strip().rstrip("/")
-    if not base:
-        base = str(request.base_url).rstrip("/")
-    embed_url = f"{base}/embed/play?token={token}"
-    iframe_code = f'<iframe src="{embed_url}" width="640" height="360" frameborder="0" allowfullscreen></iframe>'
+    import html as _html
+
+    try:
+        base = validated_embed_public_base(settings.STREAM_EMBED_PUBLIC_BASE_URL or str(request.base_url))
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    # Keep the bearer token in the URL fragment: browsers do not send it
+    # to the server or include it in the Referer header.
+    embed_url = f"{base}/embed/play#token={token}"
+    iframe_code = f'<iframe src="{_html.escape(embed_url, quote=True)}" width="640" height="360" frameborder="0" allowfullscreen></iframe>'
     return {
         "channel_id": str(resource.gb_id),
         "ttl_hours": ttl_hours,
@@ -80,6 +109,50 @@ async def create_embed_link(
         "embed_url": embed_url,
         "iframe_code": iframe_code,
     }
+
+
+@router.post("/links/revoke")
+async def revoke_embed_link(
+    payload: EmbedRevokeRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_active_user),
+):
+    """Revoke an embed token issued for a channel in the caller's tenant."""
+    token = str(payload.token or "").strip()
+    claims = verify_embed_token(token)
+    if not claims:
+        raise HTTPException(status_code=400, detail="Invalid or expired embed token")
+    jti = str(claims.get("jti") or "").strip()
+    if not jti:
+        raise HTTPException(status_code=400, detail="Legacy embed tokens cannot be individually revoked")
+    tenant_id = str(claims.get("tenant") or "default")
+    channel_id = str(claims.get("channel") or "")
+    stmt = select(Resource).where(
+        Resource.node_type == "channel",
+        Resource.gb_id == channel_id,
+        Resource.tenant_id == tenant_id,
+    )
+    if not current_user.is_superuser:
+        stmt = stmt.where(Resource.tenant_id == (current_user.tenant_id or "default"))
+    resource = (await db.execute(stmt.limit(1))).scalars().first()
+    if not resource:
+        raise HTTPException(status_code=404, detail="Channel not found")
+
+    existing = await db.get(EmbedTokenRevocation, jti)
+    if existing is not None:
+        return {"revoked": True, "already_revoked": True}
+    expires_at = datetime.fromtimestamp(int(claims.get("exp") or 0), tz=timezone.utc)
+    db.add(
+        EmbedTokenRevocation(
+            jti=jti,
+            tenant_id=tenant_id,
+            channel_id=channel_id,
+            expires_at=expires_at,
+            revoked_by=str(current_user.id or "")[:64] or None,
+        )
+    )
+    await db.commit()
+    return {"revoked": True, "already_revoked": False}
 
 
 @router.post("/resolve")
@@ -96,11 +169,25 @@ async def resolve_embed_link(
     claims = verify_embed_token(token)
     if not claims:
         raise HTTPException(status_code=401, detail="Invalid or expired embed token")
-    # 租户隔离预留：当前嵌入令牌仅做通道级校验，租户粒度过滤待后续接入
-    _tenant_id = str(claims.get("tenant") or "default")
+    await _ensure_embed_token_not_revoked(db, claims)
+    tenant_id = str(claims.get("tenant") or "default")
     channel_id = str(claims.get("channel") or "")
 
-    resource = (await db.execute(select(Resource).where(Resource.node_type == "channel", Resource.gb_id == channel_id).limit(1))).scalars().first()
+    resource = (
+        (
+            await db.execute(
+                select(Resource)
+                .where(
+                    Resource.node_type == "channel",
+                    Resource.gb_id == channel_id,
+                    Resource.tenant_id == tenant_id,
+                )
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
     if not resource:
         raise HTTPException(status_code=404, detail="Channel not found")
     asset = (await db.execute(select(Asset).where(Asset.id == getattr(resource, "asset_id", None)).limit(1))).scalars().first()

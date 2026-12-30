@@ -28,6 +28,8 @@ jobs:
       # 版本从 package.json 的 packageManager 字段读取，避免双重指定冲突。
       - name: Install pnpm
         uses: pnpm/action-setup@v2
+        with:
+          package_json_file: frontend/package.json
       - name: Get pnpm store directory
         shell: bash
         run: |

@@ -34,6 +34,14 @@
         </PageHeader>
       </template>
 
+    <el-alert
+      type="warning"
+      :closable="false"
+      show-icon
+      class="mb-4"
+      :title="t('plugin.trustedCodeWarning')"
+    />
+
     <el-row :gutter="16" class="mb-4">
       <el-col :span="8">
         <el-card shadow="never">
@@ -59,13 +67,23 @@
             <div class="font-medium">{{ t('plugin.localUploadTitle') }}</div>
           </template>
           <p class="text-xs mb-3" style="color: var(--el-text-color-secondary)" v-html="sanitizeHtml(t('plugin.localUploadDesc'))"></p>
+          <el-input
+            v-model="ossPackageSignature"
+            type="textarea"
+            :rows="2"
+            class="mb-2"
+            :placeholder="t('plugin.packageSignaturePlaceholder')"
+          />
+          <div class="text-xs mb-3" style="color: var(--el-text-color-secondary)">
+            {{ t('plugin.packageHash') }}: {{ ossPackageSha256 || '—' }}
+          </div>
           <el-upload
             ref="ossZipUploadRef"
             :limit="1"
             accept=".zip"
             :http-request="handleOssPluginZipUpload"
           >
-            <el-button type="primary" :loading="ossZipUploading" :disabled="ossZipUploading">{{ t('plugin.selectZipAndInstall') }}</el-button>
+            <el-button type="primary" :loading="ossZipUploading" :disabled="ossZipUploading || !ossPackageSignature.trim()">{{ t('plugin.selectZipAndInstall') }}</el-button>
             <template #tip>
               <div class="text-xs mt-2" style="color: var(--el-text-color-secondary)">{{ t('plugin.installSuccessListRefresh') }}</div>
             </template>
@@ -428,6 +446,8 @@ const loadSecurityReports = async () => {
 }
 const ossZipUploadRef = ref<UploadInstance>()
 const ossZipUploading = ref(false)
+const ossPackageSignature = ref('')
+const ossPackageSha256 = ref('')
 const shopUrl = ref('')
 
 const isPurchased = (pluginId: string) => purchasedIds.value.includes(pluginId)
@@ -630,9 +650,22 @@ type UploadErrorCallbackArg = Parameters<NonNullable<UploadRequestOptions['onErr
 
 const handleOssPluginZipUpload = async (options: UploadRequestOptions) => {
   ossZipUploading.value = true
+  const signature = ossPackageSignature.value.trim()
+  if (!signature) {
+    const line = t('plugin.packageSignatureRequired')
+    ElMessage.warning(line)
+    options.onError?.(new Error(line) as UploadErrorCallbackArg)
+    ossZipUploading.value = false
+    return
+  }
   const form = new FormData()
   form.append('file', options.file)
   try {
+    const digest = await crypto.subtle.digest('SHA-256', await options.file.arrayBuffer())
+    const packageSha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+    ossPackageSha256.value = packageSha256
+    form.append('package_sha256', packageSha256)
+    form.append('package_signature', signature)
     const res = await api.post('/api/v1/plugins/upload', form, { skipFriendlyMessage: true })
     const data = res.data as { plugin_id?: string; operation?: string; version?: string }
     const pid = String(data.plugin_id || '').trim()
@@ -646,6 +679,8 @@ const handleOssPluginZipUpload = async (options: UploadRequestOptions) => {
     await loadData()
     options.onSuccess(data as Record<string, unknown>)
     ossZipUploadRef.value?.clearFiles()
+    ossPackageSignature.value = ''
+    ossPackageSha256.value = ''
   } catch (error: unknown) {
     const friendly = getFriendlyError(error)
     const line = friendly.suggestion ? t('common.errorWithSuggestion', { message: friendly.message, suggestion: friendly.suggestion }) : friendly.message

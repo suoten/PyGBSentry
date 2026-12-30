@@ -38,7 +38,9 @@ async def verify_token(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> Any:
-    token = request.cookies.get("access_token") or request.query_params.get("token")
+    # Never accept bearer tokens in query strings: URLs can leak through
+    # reverse-proxy logs, browser history and Referer headers.
+    token = request.cookies.get("access_token")
     if not token:
         auth_header = request.headers.get("Authorization", "")
         if auth_header.startswith("Bearer "):

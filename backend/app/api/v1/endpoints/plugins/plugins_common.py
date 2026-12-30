@@ -17,7 +17,7 @@ import sys
 from app.core.http_client import get_http_client
 import httpx
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 from pathlib import Path as FSPath
 from typing import Literal
 
@@ -57,6 +57,9 @@ from loguru import logger
 # ---------------------------------------------------------------------------
 
 PLUGIN_DIR = "plugins"
+_PLUGIN_PIP_REQUIREMENT_RE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:,[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*)\])?==[A-Za-z0-9](?:[A-Za-z0-9.!+_-]*[A-Za-z0-9])?$"
+)
 MARKETPLACE_CATALOG_PATH = os.path.join(PLUGIN_DIR, "marketplace.json")
 # FIX: [2026-08-22 P1] parents[4] 指向 backend/app 而非 backend/，导致 PLUGIN_DIR_ABS 错位、
 # /plugins/plugin-assets/ 404。本文件位于 backend/app/api/v1/endpoints/plugins/，parents 链为
@@ -531,23 +534,76 @@ def _is_import_available(import_name: str) -> bool:
         logger.debug(f"Operation failed, returning default value: {e}")  # i18n
         return False
 
+def _validate_plugin_pip_requirement(value: str) -> str:
+    requirement = str(value or "").strip()
+    if len(requirement) > 256 or not _PLUGIN_PIP_REQUIREMENT_RE.fullmatch(requirement):
+        raise HTTPException(
+            status_code=400,
+            detail="Plugin dependencies must use an exact package==version pin; URLs, paths, options and unpinned specs are forbidden",
+        )
+    return requirement
+
+
+def _plugin_pip_index_url() -> str:
+    value = str(settings.PLUGIN_PIP_INDEX_URL or "").strip()
+    try:
+        parsed = urlsplit(value)
+        _ = parsed.port
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail="PLUGIN_PIP_INDEX_URL is invalid") from exc
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise HTTPException(status_code=500, detail="PLUGIN_PIP_INDEX_URL must be a trusted HTTPS package index URL")
+    return value.rstrip("/")
+
+
 async def _pip_install_into_vendor(vendor_dir: str, pip_pkg: str, *, timeout_seconds: int) -> None:
+    safe_requirement = _validate_plugin_pip_requirement(pip_pkg)
+    index_url = _plugin_pip_index_url()
     os.makedirs(vendor_dir, exist_ok=True)
     cmd = [
         sys.executable,
         "-m",
         "pip",
+        "--isolated",
         "install",
-        str(pip_pkg),
+        "--index-url",
+        index_url,
+        "--only-binary=:all:",
         "--no-cache-dir",
+        "--no-input",
+        "--disable-pip-version-check",
         "--target",
         vendor_dir,
+        safe_requirement,
     ]
+    allowed_env_keys = {
+        "PATH",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "SYSTEMROOT",
+        "WINDIR",
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+    }
+    pip_env = {key: value for key, value in os.environ.items() if key in allowed_env_keys}
+    pip_env["PIP_CONFIG_FILE"] = os.devnull
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=pip_env,
         )  # 同步requests→异步httpx，避免阻塞事件循环
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_seconds)
@@ -691,9 +747,10 @@ async def _ensure_plugin_dependencies_installed(plugin_id: str, target_dir: str,
 
     to_install: list[dict] = []
     for d in dep_items:
-        pip_pkg = str(d.get("pip") or "").strip()
-        if not pip_pkg:
+        raw_pip_pkg = str(d.get("pip") or "").strip()
+        if not raw_pip_pkg:
             continue
+        pip_pkg = _validate_plugin_pip_requirement(raw_pip_pkg)
         imp_name = str(d.get("import") or "").strip()
         if not imp_name:
             to_install.append({"pip": pip_pkg})
@@ -1261,6 +1318,21 @@ async def _install_plugin_from_zip(
         else:
             _verify_file_sha256(temp_path, expected_package_sha256)
 
+    # Verify package provenance before inspecting/extracting files or replacing an
+    # existing plugin directory. A bad signature must never leave untrusted files
+    # on disk or destroy the previously installed version.
+    if expected_package_signature:
+        pub = (settings.PLUGIN_PACKAGE_ED25519_PUBLIC_KEY or "").strip() or (
+            settings.LICENSE_ED25519_PUBLIC_KEY or ""
+        ).strip()
+        if not pub:
+            raise HTTPException(status_code=400, detail="Plugin package signature verification public key not configured: PLUGIN_PACKAGE_ED25519_PUBLIC_KEY / LICENSE_ED25519_PUBLIC_KEY")  # i18n
+        if not actual_sha:
+            actual_sha = _sha256_hex_of_file(temp_path)
+        ok = verify_ed25519_signature({"package_sha256": actual_sha}, expected_package_signature, pub)
+        if not ok:
+            raise HTTPException(status_code=400, detail="Plugin package signature verification failed: package_signature mismatch")
+
     with zipfile.ZipFile(temp_path, "r") as zip_ref:
         file_list = zip_ref.namelist()
 
@@ -1315,18 +1387,6 @@ async def _install_plugin_from_zip(
             if license_data:
                 verify_plugin_license(metadata, license_data, tenant_id)
         _validate_plugin_menu_conflicts(metadata or {}, plugin_id)
-
-        if expected_package_signature:
-            pub = (settings.PLUGIN_PACKAGE_ED25519_PUBLIC_KEY or "").strip() or (
-                settings.LICENSE_ED25519_PUBLIC_KEY or ""
-            ).strip()
-            if not pub:
-                raise HTTPException(status_code=400, detail="Plugin package signature verification public key not configured: PLUGIN_PACKAGE_ED25519_PUBLIC_KEY / LICENSE_ED25519_PUBLIC_KEY")  # i18n
-            if not actual_sha:
-                actual_sha = _sha256_hex_of_file(temp_path)
-            ok = verify_ed25519_signature({"package_sha256": actual_sha}, expected_package_signature, pub)
-            if not ok:
-                raise HTTPException(status_code=400, detail="Plugin package signature verification failed: package_signature mismatch")  # i18n
 
         try:
             await _ensure_plugin_dependencies_installed(plugin_id, target_dir, metadata or {}, file_list)  # 同步requests→异步httpx，避免阻塞事件循环

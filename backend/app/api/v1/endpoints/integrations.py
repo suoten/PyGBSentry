@@ -37,6 +37,25 @@ from loguru import logger
 router = APIRouter()
 
 
+def _invalidate_zlm_secret_cache() -> None:
+    try:
+        from app.api.v1.endpoints.hook import invalidate_zlm_secret_cache
+
+        invalidate_zlm_secret_cache()
+    except Exception as exc:
+        logger.warning("Unable to invalidate ZLM webhook secret cache: {}", exc)
+
+
+_ALLOWED_FFMPEG_PROFILES = {"copy", "h264_baseline"}
+
+
+def _validate_ffmpeg_profile(value: str) -> str:
+    profile = str(value or "").strip().lower()
+    if profile not in _ALLOWED_FFMPEG_PROFILES:
+        raise HTTPException(status_code=400, detail="FFmpeg profile must be copy or h264_baseline")
+    return profile
+
+
 def _audit_tid(user: User) -> str:
     return (user.tenant_id or "default").strip() or "default"
 
@@ -153,6 +172,7 @@ async def create_ffmpeg_cmd(
             detail="name_or_cmd_required",
         )
         raise HTTPException(status_code=400, detail="name/cmd_template is required")
+    cmd_template = _validate_ffmpeg_profile(cmd_template)
     row = FfmpegCmd(
         tenant_id=tenant_id,
         name=name,
@@ -219,6 +239,7 @@ async def update_ffmpeg_cmd(
             extra_summary=f"cmd_id={cmd_id}",
         )
         raise HTTPException(status_code=400, detail="name/cmd_template is required")
+    cmd_template = _validate_ffmpeg_profile(cmd_template)
     row.name = name
     row.cmd_template = cmd_template
     row.enabled = "true" if payload.enabled else "false"
@@ -874,6 +895,7 @@ async def create_media_node(
     db.add(node)
     await db.commit()
     await db.refresh(node)
+    _invalidate_zlm_secret_cache()
     await safe_auth_audit(
         db,
         module="integrations",
@@ -937,6 +959,7 @@ async def update_media_node(
     node.is_embedded = payload.is_embedded
     node.auto_config_enabled = bool(payload.auto_config_enabled)
     await db.commit()
+    _invalidate_zlm_secret_cache()
     await safe_auth_audit(
         db,
         module="integrations",
@@ -976,6 +999,7 @@ async def delete_media_node(
         raise HTTPException(status_code=404, detail="Media node not found")
     await db.delete(node)
     await db.commit()
+    _invalidate_zlm_secret_cache()
     await safe_auth_audit(
         db,
         module="integrations",
@@ -1870,10 +1894,16 @@ async def set_access_source_desired_state(
                     logger.debug(f"非关键操作失败: {e}")
 
                 output_url = f"rtmp://{proxy_host}:{proxy_rtmp_port}/live/{stream_name}"
-                cmd_tpl = str(cmd_row.cmd_template or "")
-                cmd = cmd_tpl.replace("{input}", target_url).replace("{output}", output_url).replace("{stream}", stream_name).replace("{app}", "live")
+                profile = _validate_ffmpeg_profile(cmd_row.cmd_template)
                 try:
-                    ffmpeg_proxy_manager.start(source.id, cmd)
+                    ffmpeg_proxy_manager.start_network(
+                        source.id,
+                        target_url,
+                        output_url,
+                        profile=profile,
+                        expected_input_host=source.host,
+                        expected_output_host=proxy_host,
+                    )
                     await _update_source_runtime(
                         db,
                         source,

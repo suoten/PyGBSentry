@@ -232,10 +232,10 @@ async def start_rtp_pusher(
 
 async def stop_rtp_pusher(host: str, http_port: int, secret: str, app: str, stream: str) -> bool:
     url = f"http://{host}:{http_port}/index/api/stopSendRtp"
-    params = {"secret": secret, "vhost": "__defaultVhost__", "app": app, "stream": stream}
+    form_data = {"secret": secret, "vhost": "__defaultVhost__", "app": app, "stream": stream}
     try:
         client = await _get_zlm_client()
-        r = await client.post(url, data=params, timeout=2.0)
+        r = await client.post(url, data=form_data, timeout=2.0)
         if r.status_code < 400:
             data = r.json()
             code = data.get("code")
@@ -255,10 +255,17 @@ async def add_ffmpeg_source(
     host: str, http_port: int, secret: str, src_url: str, dst_url: str, timeout_ms: int = 10000, enable_hls: int = 0, enable_mp4: int = 0
 ) -> str:
     url = f"http://{host}:{http_port}/index/api/addFFmpegSource"
-    params = {"secret": secret, "src_url": src_url, "dst_url": dst_url, "timeout_ms": timeout_ms, "enable_hls": enable_hls, "enable_mp4": enable_mp4}
+    form_data = {
+        "secret": secret,
+        "src_url": src_url,
+        "dst_url": dst_url,
+        "timeout_ms": timeout_ms,
+        "enable_hls": enable_hls,
+        "enable_mp4": enable_mp4,
+    }
     try:
         client = await _get_zlm_client()
-        r = await client.post(url, data=params, timeout=5.0)
+        r = await client.post(url, data=form_data, timeout=5.0)
         if r.status_code < 400:
             data = r.json()
             if data.get("code") in (0, "0"):
@@ -271,10 +278,10 @@ async def add_ffmpeg_source(
 
 async def del_ffmpeg_source(host: str, http_port: int, secret: str, key: str) -> bool:
     url = f"http://{host}:{http_port}/index/api/delFFmpegSource"
-    params = {"secret": secret, "key": key}
+    form_data = {"secret": secret, "key": key}
     try:
         client = await _get_zlm_client()
-        r = await client.post(url, data=params, timeout=3.0)
+        r = await client.post(url, data=form_data, timeout=3.0)
         if r.status_code < 400:
             data = r.json()
             # P1-fix [2026-07-17]: 仅接受 ZLM code=0 为成功

@@ -305,7 +305,7 @@ class Settings(BaseSettings):
     # ---- 分享/嵌入(ROADMAP Phase2) ----
     # 嵌入令牌最长有效期(小时)。令牌 HMAC 签名且仅绑定通道(不含密钥),
     # resolve 时换发 300s 短周期点播令牌,避免把长周期凭证直接交给媒体路径
-    STREAM_EMBED_MAX_TTL_HOURS: int = 168
+    STREAM_EMBED_MAX_TTL_HOURS: int = 24
     # ---- 流量账单(ROADMAP Phase3:按通道累计流量) ----
     TRAFFIC_METER_ENABLED: bool = True
     TRAFFIC_METER_INTERVAL_SECONDS: int = 60  # 采样间隔(秒),下限 10;增量 = bytesSpeed × 间隔
@@ -316,9 +316,12 @@ class Settings(BaseSettings):
     VOD_MP4_APP: str = "vod"  # ZLM 点播流所属 app(流名 mp4_{id 前 8 位})
     # 嵌入页对外基础地址(平台后端,非 ZLM);空=按请求 base_url 推断,反代场景建议显式配置
     STREAM_EMBED_PUBLIC_BASE_URL: str = ""
-    # 嵌入播放页的外部播放器库 CDN(可自托管替换以适配离线/内网环境)
+    STREAM_EMBED_FRAME_ANCESTORS: str = "'self'"
+    # 外部 CDN 脚本必须配置匹配的 SRI；也可改用同源 /js/ 下的自托管脚本。
     STREAM_EMBED_FLV_JS_URL: str = "https://cdn.jsdelivr.net/npm/flv.js@1.6.2/dist/flv.min.js"
+    STREAM_EMBED_FLV_JS_INTEGRITY: str = ""
     STREAM_EMBED_HLS_JS_URL: str = "https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"
+    STREAM_EMBED_HLS_JS_INTEGRITY: str = ""
 
     ZLM_NONE_READER_DELAY_SECONDS: float = 0
     ZLM_TCP_ACTIVE_CONNECT_RETRIES: int = 6  # TCP-ACTIVE 设备连接重试次数（覆盖设备端口准备时间）
@@ -326,7 +329,8 @@ class Settings(BaseSettings):
 
     # P1-fix [2026-07-17]: SIP 认证相关配置项必须在 Settings 类明确定义
     # 原代码通过 getattr(settings, "XXX", default) 动态获取，违反项目硬约束 #41
-    SIP_AUTH_RELAXED: bool = False  # true 时放宽 stale nonce / nc 重放检查（兼容旧设备）
+    SIP_AUTH_RELAXED: bool = False  # true 仅放宽 nc 重放检查；nonce 格式/时间/HMAC 仍严格校验
+    SIP_AUTH_ALLOW_STALE_NONCE: bool = False  # 高危兼容开关：允许过期 nonce，生产环境必须关闭
     SIP_DIGEST_NONCE_TTL_SECONDS: int = 300  # nonce 有效期（秒）
     SIP_DIGEST_FAIL_WINDOW_SECONDS: int = 300  # 认证失败滑动窗口（秒）
     SIP_DIGEST_FAIL_MAX_ATTEMPTS: int = 10  # 窗口内最大失败次数
@@ -422,6 +426,8 @@ class Settings(BaseSettings):
 
     # Plugin dependency auto-install (for self-contained AI plugins)
     PLUGIN_AUTO_INSTALL_DEPENDENCIES: bool = False  # 供应链安全, dev 环境可设 True
+    # Runtime plugin dependencies are installed only from this operator-configured HTTPS index.
+    PLUGIN_PIP_INDEX_URL: str = "https://pypi.org/simple"
     PLUGIN_DEPENDENCY_INSTALL_TIMEOUT_SECONDS: int = 300
     PLUGIN_DEPENDENCY_VENDOR_DIR_NAME: str = ".vendor"
     # G-15: 插件依赖 venv 隔离（可选增强，与 .vendor 方式二选一）
@@ -435,6 +441,8 @@ class Settings(BaseSettings):
 
     # Media Server
     MEDIA_SERVER_SECRET: str = ""  # MUST be set via .env or environment variable
+    # 固定 FFmpeg 可执行文件路径；不再通过命令行输入或 PATH 动态查找二进制。
+    FFMPEG_BIN: str = "/usr/bin/ffmpeg"
     MEDIA_SERVER_HOST: str = "127.0.0.1"
     MEDIA_SERVER_HTTP_PORT: int = 8880
     MEDIA_SERVER_RTSP_PORT: int = 554

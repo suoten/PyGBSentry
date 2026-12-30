@@ -233,5 +233,42 @@ class TestSipDigestAuth(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(hmac.compare_digest(expected, "0" * 32))
 
 
+    async def test_algorithm_response_length_cannot_downgrade_sha256(self):
+        from app.sip.auth import DigestAuth
+
+        self.assertEqual(
+            DigestAuth.select_preferred_algorithm(
+                {"algorithm": "SHA-256", "response": "0" * 32}
+            ),
+            "SHA-256",
+        )
+
+    async def test_algorithm_preserves_md5_sess_suffix(self):
+        from app.sip.auth import DigestAuth
+
+        self.assertEqual(
+            DigestAuth.select_preferred_algorithm(
+                {"algorithm": "MD5-SESS", "response": "0" * 32}
+            ),
+            "MD5-SESS",
+        )
+
+    async def test_algorithm_preserves_sha256_sess_suffix(self):
+        from app.sip.auth import DigestAuth
+
+        self.assertEqual(
+            DigestAuth.select_preferred_algorithm(
+                {"algorithm": "SHA256-SESS", "response": "0" * 64}
+            ),
+            "SHA-256-SESS",
+        )
+
+    async def test_algorithm_rejects_unsupported_value(self):
+        from app.sip.auth import DigestAuth
+
+        with self.assertRaises(ValueError):
+            DigestAuth.select_preferred_algorithm({"algorithm": "SHA-512"})
+
+
 if __name__ == "__main__":
     unittest.main()
