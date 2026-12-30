@@ -63,6 +63,9 @@ async def create_embed_link(
     resource = (await db.execute(stmt.limit(1))).scalars().first()
     if not resource:
         raise HTTPException(status_code=404, detail="Channel not found")
+    # A superuser may create a link for another tenant's channel. Bind the
+    # token to the resource's tenant, not the issuer's default tenant.
+    tenant_id = str(resource.tenant_id or tenant_id)
 
     max_hours = max(1, int(settings.STREAM_EMBED_MAX_TTL_HOURS or 168))
     ttl_hours = max(1, min(int(payload.ttl_hours or 24), max_hours))
@@ -98,11 +101,20 @@ async def resolve_embed_link(
     claims = verify_embed_token(token)
     if not claims:
         raise HTTPException(status_code=401, detail="Invalid or expired embed token")
-    # 租户隔离预留：当前嵌入令牌仅做通道级校验，租户粒度过滤待后续接入
-    _tenant_id = str(claims.get("tenant") or "default")
+    tenant_id = str(claims.get("tenant") or "default")
     channel_id = str(claims.get("channel") or "")
 
-    resource = (await db.execute(select(Resource).where(Resource.node_type == "channel", Resource.gb_id == channel_id).limit(1))).scalars().first()
+    resource = (
+        await db.execute(
+            select(Resource)
+            .where(
+                Resource.node_type == "channel",
+                Resource.gb_id == channel_id,
+                Resource.tenant_id == tenant_id,
+            )
+            .limit(1)
+        )
+    ).scalars().first()
     if not resource:
         raise HTTPException(status_code=404, detail="Channel not found")
     asset = (await db.execute(select(Asset).where(Asset.id == getattr(resource, "asset_id", None)).limit(1))).scalars().first()
