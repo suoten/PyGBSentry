@@ -84,6 +84,36 @@ def validated_embed_frame_ancestors(value: str) -> str:
     return " ".join(tokens)
 
 
+def validated_embed_public_base(raw_base: str) -> str:
+    """Validate the public origin/path used to construct embed links."""
+    base = str(raw_base or "").strip()
+    if (
+        not base
+        or any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in base)
+        or any(ch in base for ch in '<>"\\\\')
+    ):
+        raise ValueError("Invalid embed public base URL")
+    try:
+        parsed = urlsplit(base)
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid embed public base URL") from exc
+    decoded_path = unquote(parsed.path)
+    if (
+        parsed.scheme.lower() not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or "\\\\" in decoded_path
+        or "\\x00" in decoded_path
+        or any(part == ".." for part in decoded_path.split("/"))
+    ):
+        raise ValueError("Embed public base URL must be an HTTP(S) origin/path")
+    return base.rstrip("/")
+
+
 def embed_script_json(value: str) -> str:
     """Encode a string for a script element without allowing </script> termination."""
     return (
