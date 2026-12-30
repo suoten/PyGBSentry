@@ -61,7 +61,9 @@ class SipTraceManager:
                 for ws, tid in self.active_connections
                 if ws not in dead_connections
             ]
-            logger.debug(f"Cleaned up {len(dead_connections)} dead SIP trace WebSocket connections")
+            logger.debug(
+                f"Cleaned up {len(dead_connections)} dead SIP trace WebSocket connections"
+            )
 
 
 sip_trace_manager = SipTraceManager()
@@ -102,7 +104,9 @@ async def websocket_sip_trace(websocket: WebSocket, ticket: str = ""):
                     break
 
         # P2-fix: 添加 name 参数便于 asyncio.all_tasks() 排查
-        heartbeat_task = asyncio.create_task(_heartbeat(), name="sip_trace_ws_heartbeat")
+        heartbeat_task = asyncio.create_task(
+            _heartbeat(), name="sip_trace_ws_heartbeat"
+        )
         try:
             while True:
                 await websocket.receive_text()
