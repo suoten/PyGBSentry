@@ -2654,7 +2654,15 @@ if _FRONTEND_DIST.exists() and (_FRONTEND_DIST / "index.html").exists():
             )
         ):
             raise HTTPException(status_code=404, detail="Not Found")
-        candidate = _FRONTEND_DIST / full_path
+        # Resolve canonical paths before serving files: URL decoding and symlinks
+        # must never allow a request to escape the built frontend directory.
+        frontend_root = _FRONTEND_DIST.resolve()
+        try:
+            candidate = (frontend_root / full_path).resolve()
+            if not candidate.is_relative_to(frontend_root):
+                raise HTTPException(status_code=404, detail="Not Found")
+        except (OSError, RuntimeError, ValueError):
+            raise HTTPException(status_code=404, detail="Not Found")
         if full_path and candidate.is_file():
             return _FileResponse(str(candidate))
-        return _FileResponse(str(_FRONTEND_DIST / "index.html"))
+        return _FileResponse(str(frontend_root / "index.html"))
