@@ -1,3 +1,5 @@
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -42,10 +44,53 @@ def test_mp4_path_rejects_symlinked_tenant_directory(tmp_path, monkeypatch):
 
 
 def test_mp4_header_requires_ftyp_box():
-    vod._validate_mp4_header(bytes.fromhex("000000186674797069736f6d00000000"))
+    vod._validate_mp4_header(bytes.fromhex("000000106674797069736f6d00000000"))
 
 
-@pytest.mark.parametrize("header", [b"", b"not an mp4 file", bytes.fromhex("0000000866747970")])
+def test_mp4_header_accepts_extended_size_ftyp_box():
+    vod._validate_mp4_header(bytes.fromhex("0000000166747970000000000000001869736f6d00000000"))
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        b"",
+        b"not an mp4 file",
+        bytes.fromhex("0000000866747970"),
+        bytes.fromhex("000000006674797069736f6d00000000"),
+        bytes.fromhex("0000000166747970"),
+    ],
+)
 def test_mp4_header_rejects_invalid_files(header):
     with pytest.raises(HTTPException):
         vod._validate_mp4_header(header)
+
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permission semantics required")
+def test_mp4_upload_file_is_created_with_private_permissions(tmp_path):
+    path = tmp_path / "private.mp4"
+    output = vod._open_vod_mp4_file(str(path))
+    try:
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    finally:
+        output.close()
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="O_NOFOLLOW is unavailable")
+def test_mp4_upload_file_rejects_symlink_target(tmp_path):
+    target = tmp_path / "target.mp4"
+    target.write_bytes(b"existing")
+    link = tmp_path / "upload.mp4"
+    link.symlink_to(target)
+
+    with pytest.raises(OSError):
+        vod._open_vod_mp4_file(str(link))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory permission semantics required")
+def test_mp4_tenant_directory_is_restricted_to_owner(tmp_path):
+    directory = tmp_path / "tenant_01"
+    directory.mkdir(mode=0o755)
+    vod._prepare_vod_mp4_tenant_dir(str(directory))
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700

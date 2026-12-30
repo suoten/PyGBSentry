@@ -590,18 +590,52 @@ def _vod_mp4_abs_path(tenant_id: str, file_name: str) -> str:
 
 
 def _validate_mp4_header(header: bytes) -> None:
-    """Require an ISO-BMFF ftyp box before accepting an uploaded .mp4 file."""
-    if len(header) < 12 or header[4:8] != b"ftyp":
+    """Require a structurally plausible ISO-BMFF ftyp box."""
+    if len(header) < 16 or header[4:8] != b"ftyp":
         raise HTTPException(
             status_code=400,
-            detail="Invalid MP4 file: missing ftyp signature",
+            detail="Invalid MP4 file: missing or truncated ftyp box",
         )
+
     box_size = int.from_bytes(header[:4], "big")
-    if box_size not in (0, 1) and box_size < 16:
+    minimum_size = 16
+    if box_size == 1:
+        if len(header) < 24:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid MP4 file: truncated extended ftyp box",
+            )
+        box_size = int.from_bytes(header[8:16], "big")
+        minimum_size = 24
+
+    # A zero-sized ftyp box consumes the remainder of the file and cannot
+    # describe a valid MP4 containing media data after its file-type box.
+    if box_size < minimum_size:
         raise HTTPException(
             status_code=400,
             detail="Invalid MP4 file: malformed ftyp box",
         )
+
+
+def _prepare_vod_mp4_tenant_dir(path: str) -> None:
+    """Create or tighten a tenant upload directory to owner-only access."""
+    directory = _pathlib.Path(path)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if _os.name == "posix":
+        directory.chmod(0o700)
+
+
+def _open_vod_mp4_file(path: str):
+    """Create an exclusive upload file with owner-only permissions."""
+    flags = _os.O_WRONLY | _os.O_CREAT | _os.O_EXCL
+    flags |= getattr(_os, "O_BINARY", 0)
+    flags |= getattr(_os, "O_NOFOLLOW", 0)
+    descriptor = _os.open(path, flags, 0o600)
+    try:
+        return _os.fdopen(descriptor, "wb")
+    except Exception:
+        _os.close(descriptor)
+        raise
 
 
 @router.post("/vod/mp4-channels", tags=["vod"])
@@ -623,17 +657,17 @@ async def create_mp4_vod_channel(
     file_stem = _secrets.token_hex(8)
     rel_name = f"{tenant_id}/{file_stem}{ext}"
     abs_path = _vod_mp4_abs_path(tenant_id, rel_name)
-    _pathlib.Path(abs_path).parent.mkdir(parents=True, exist_ok=True)
+    _prepare_vod_mp4_tenant_dir(str(_pathlib.Path(abs_path).parent))
 
     size = 0
     out = None
     try:
         # File IO is offloaded from the event loop; upload reads remain asynchronous.
-        out = await asyncio.to_thread(open, abs_path, "xb")
+        out = await asyncio.to_thread(_open_vod_mp4_file, abs_path)
         first_chunk = await file.read(1024 * 1024)
-        _validate_mp4_header(first_chunk[:32])
         if not first_chunk:
             raise HTTPException(status_code=400, detail="Empty file")
+        _validate_mp4_header(first_chunk[:32])
         size = len(first_chunk)
         if size > max_bytes:
             raise HTTPException(
