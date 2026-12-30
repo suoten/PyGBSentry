@@ -669,7 +669,7 @@ def _finish_vod_mp4_upload(output, path: str, *, remove: bool = False) -> None:
         if output is not None:
             output.close()
     finally:
-        if remove:
+        if remove and output is not None:
             try:
                 _os.remove(path)
             except OSError:
