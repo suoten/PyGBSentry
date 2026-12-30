@@ -124,12 +124,8 @@ class FfmpegProxyManager:
         expected_output_host: str,
         seek_seconds: float | None = None,
     ) -> tuple[list[str], tuple[str, ...]]:
-        safe_input, input_scheme = self._validate_url(
-            input_url, schemes=_INPUT_SCHEMES, expected_host=expected_input_host, label="input"
-        )
-        safe_output, output_scheme = self._validate_url(
-            output_url, schemes=_OUTPUT_SCHEMES, expected_host=expected_output_host, label="output"
-        )
+        safe_input, input_scheme = self._validate_url(input_url, schemes=_INPUT_SCHEMES, expected_host=expected_input_host, label="input")
+        safe_output, output_scheme = self._validate_url(output_url, schemes=_OUTPUT_SCHEMES, expected_host=expected_output_host, label="output")
         args = [
             self._binary(),
             "-nostdin",
@@ -189,9 +185,7 @@ class FfmpegProxyManager:
             raise ValueError("FFmpeg input file must remain inside the configured media storage directory") from exc
         if not candidate.is_file() or candidate.suffix.lower() != ".mp4":
             raise ValueError("FFmpeg local input must be an existing MP4 file")
-        safe_output, output_scheme = self._validate_url(
-            output_url, schemes=_OUTPUT_SCHEMES, expected_host=expected_output_host, label="output"
-        )
+        safe_output, output_scheme = self._validate_url(output_url, schemes=_OUTPUT_SCHEMES, expected_host=expected_output_host, label="output")
         args = [
             self._binary(),
             "-nostdin",
