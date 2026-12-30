@@ -372,8 +372,8 @@ async def sip_server_probe(
     current_user: User = Depends(deps.require_roles(["admin"])),
 ):
     """Probe SIP server by sending OPTIONS request."""
-    # 实现 SIP 服务探测，发送 SIP OPTIONS 请求并等待响应
-    _validate_host(host)
+    # Resolve once and use the pinned public IP for both SIP payload and transport.
+    target_ip = await _resolve_public_host(host)
 
     branch = f"z9hG4bK-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
     sip_options = (
@@ -521,12 +521,12 @@ async def media_server_probe(
     current_user: User = Depends(deps.require_roles(["admin"])),
 ):
     """Probe media server (ZLMediaKit) by calling getServerConfig API."""
-    # 实现流媒体服务探测，调用 ZLM /index/api/getServerConfig API 测试连通性
-    _validate_host(host)
+    # Resolve once and pin the destination to prevent DNS rebinding.
+    target_ip = await _resolve_public_host(host)
 
     import aiohttp
 
-    url = f"http://{host}:{http_port}/index/api/getServerConfig"
+    url = f"http://{target_ip}:{http_port}/index/api/getServerConfig"
     # FIX [2026-07-17 P1-D1]: secret 通过 POST body 传递
     form_data = {"secret": secret} if secret else {}
 
