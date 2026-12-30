@@ -435,6 +435,8 @@ class Settings(BaseSettings):
 
     # Media Server
     MEDIA_SERVER_SECRET: str = ""  # MUST be set via .env or environment variable
+    # 固定 FFmpeg 可执行文件路径；不再通过命令行输入或 PATH 动态查找二进制。
+    FFMPEG_BIN: str = "/usr/bin/ffmpeg"
     MEDIA_SERVER_HOST: str = "127.0.0.1"
     MEDIA_SERVER_HTTP_PORT: int = 8880
     MEDIA_SERVER_RTSP_PORT: int = 554
