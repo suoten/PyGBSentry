@@ -159,7 +159,7 @@ api.interceptors.response.use(
         // FIX: [2026-07-16 P1] 为 token 刷新请求添加超时，避免后端慢响应时
         // 阻塞所有排队的 401 重试请求导致前端假死
         const rawApiBase = String(import.meta.env.VITE_API_BASE_URL || '').trim();
-        const normalizedApiBase = rawApiBase === '/' ? '' : rawApiBase.replace(/\\/+$/, '');
+        const normalizedApiBase = rawApiBase === '/' ? '' : rawApiBase.replace(/\/+$/, '')
         const refreshUrl = `${normalizedApiBase}/api/v1/login/refresh-token`;
         const res = await axios.post(
           refreshUrl,
