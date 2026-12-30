@@ -617,6 +617,14 @@ def _validate_mp4_header(header: bytes) -> None:
         )
 
 
+def _prepare_vod_mp4_tenant_dir(path: str) -> None:
+    """Create or tighten a tenant upload directory to owner-only access."""
+    directory = _pathlib.Path(path)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if _os.name == "posix":
+        directory.chmod(0o700)
+
+
 def _open_vod_mp4_file(path: str):
     """Create an exclusive upload file with owner-only permissions."""
     flags = _os.O_WRONLY | _os.O_CREAT | _os.O_EXCL
@@ -649,7 +657,7 @@ async def create_mp4_vod_channel(
     file_stem = _secrets.token_hex(8)
     rel_name = f"{tenant_id}/{file_stem}{ext}"
     abs_path = _vod_mp4_abs_path(tenant_id, rel_name)
-    _pathlib.Path(abs_path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _prepare_vod_mp4_tenant_dir(str(_pathlib.Path(abs_path).parent))
 
     size = 0
     out = None
