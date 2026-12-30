@@ -570,13 +570,13 @@ import secrets as _secrets
 
 _VOD_MP4_ALLOWED_EXT = {".mp4"}
 _VOD_MP4_TENANT_RE = _re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_VOD_MP4_FILE_RE = _re.compile(r"^[A-Fa-f0-9]{16}\\.mp4$")
+_VOD_MP4_FILE_RE = _re.compile(r"^[A-Fa-f0-9]{16}\.mp4$")
 
 
 def _vod_mp4_abs_path(tenant_id: str, file_name: str) -> str:
     """Resolve a tenant-owned MP4 path and reject traversal and symlink escapes."""
     tenant = str(tenant_id or "")
-    relative_name = str(file_name or "").replace("\\\\", "/")
+    relative_name = str(file_name or "").replace("\\", "/")
     parts = relative_name.split("/")
     if (
         not _VOD_MP4_TENANT_RE.fullmatch(tenant)
