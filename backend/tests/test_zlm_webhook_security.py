@@ -142,3 +142,46 @@ async def test_verify_zlm_secret_accepts_json_body_and_prunes_cache(monkeypatch)
     request = _request(b'{"secret":"json-secret"}')
     assert await hook.verify_zlm_secret(request) is True
     assert "expired" not in hook._ZLM_SECRET_CACHE
+
+
+@pytest.mark.asyncio
+async def test_invalidation_during_refresh_discards_stale_node_secret_index(monkeypatch):
+    monkeypatch.setattr(hook.settings, "SECRET_KEY", "test-secret-key")
+    monkeypatch.setattr(hook, "_ZLM_NODE_SECRET_INDEX", {})
+    monkeypatch.setattr(hook, "_ZLM_NODE_SECRET_INDEX_UPDATED_AT", 0.0)
+    monkeypatch.setattr(hook, "_ZLM_NODE_SECRET_INDEX_GENERATION", 0)
+    monkeypatch.setattr(hook, "_ZLM_NODE_SECRET_INDEX_LOCK", asyncio.Lock())
+    query_started = asyncio.Event()
+    finish_query = asyncio.Event()
+    stale_nodes = [SimpleNamespace(id="old-node", decrypted_secret="revoked-secret")]
+
+    class _Result:
+        def scalars(self):
+            return self
+
+        def all(self):
+            return stale_nodes
+
+    class _Session:
+        async def execute(self, _statement):
+            query_started.set()
+            await finish_query.wait()
+            return _Result()
+
+    class _SessionContext:
+        async def __aenter__(self):
+            return _Session()
+
+        async def __aexit__(self, *_args):
+            return None
+
+    monkeypatch.setattr(hook, "AsyncSessionLocal", _SessionContext)
+
+    refresh = asyncio.create_task(hook._refresh_zlm_node_secret_index())
+    await query_started.wait()
+    hook.invalidate_zlm_secret_cache()
+    finish_query.set()
+
+    assert await refresh is False
+    assert hook._ZLM_NODE_SECRET_INDEX == {}
+    assert hook._ZLM_NODE_SECRET_INDEX_UPDATED_AT == 0.0
