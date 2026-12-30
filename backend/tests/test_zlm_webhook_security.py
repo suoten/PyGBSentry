@@ -203,4 +203,4 @@ async def test_invalidation_during_refresh_discards_stale_node_secret_index(monk
 
     assert await refresh is False
     assert hook._ZLM_NODE_SECRET_INDEX == {}
-    assert hook._ZLM_NODE_SECRET_INDEX_UPDATED_AT == 0.0
+    assert hook._ZLM_NODE_SECRET_INDEX_UPDATED_AT == -1.0
