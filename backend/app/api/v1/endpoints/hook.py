@@ -51,7 +51,6 @@ _ZLM_NODE_SECRET_INDEX_UPDATED_AT = -1.0
 _ZLM_NODE_SECRET_INDEX_GENERATION = 0
 _ZLM_NODE_SECRET_INDEX_TTL = 30.0
 _ZLM_NODE_SECRET_INDEX_LOCK = asyncio.Lock()
-_ZLM_NODE_SECRET_INDEX_GENERATION = 0
 
 # Aggregate unauthenticated failures by peer IP: at most one audit write per
 # IP/window, with the number of suppressed attempts included in the next row.
