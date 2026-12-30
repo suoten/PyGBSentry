@@ -2573,7 +2573,7 @@ if __name__ == "__main__":
 def _validated_embed_script_asset(raw_url: str, raw_integrity: str) -> tuple[str, str, str]:
     """Allow same-origin paths, or HTTPS CDN scripts protected by valid SRI."""
     import re as _re_embed
-    from urllib.parse import urlsplit as _urlsplit_embed
+    from urllib.parse import unquote as _unquote_embed, urlsplit as _urlsplit_embed
 
     url = str(raw_url or "").strip()
     integrity = str(raw_integrity or "").strip()
@@ -2590,7 +2590,8 @@ def _validated_embed_script_asset(raw_url: str, raw_integrity: str) -> tuple[str
     if url.startswith("/") and not url.startswith("//"):
         if parsed.scheme or parsed.netloc or not parsed.path.startswith("/"):
             return "", "", ""
-        if any(part == ".." for part in parsed.path.split("/")):
+        decoded_path = _unquote_embed(parsed.path)
+        if "\\" in decoded_path or "\x00" in decoded_path or any(part == ".." for part in decoded_path.split("/")):
             return "", "", ""
         if integrity and not sri_ok:
             return "", "", ""
@@ -2616,7 +2617,7 @@ def _validated_embed_frame_ancestors() -> str:
         return "'self'"
     if "'none'" in tokens and len(tokens) != 1:
         raise ValueError("STREAM_EMBED_FRAME_ANCESTORS cannot combine 'none' with other sources")
-    host_source = _re_embed.compile(r"^https://(?:\\*\\.)?[A-Za-z0-9.-]+(?::[0-9]{1,5})?$")
+    host_source = _re_embed.compile(r"^https://(?:\*\.)?[A-Za-z0-9.-]+(?::[0-9]{1,5})?$")
     for token in tokens:
         if token in {"'self'", "'none'"}:
             continue
@@ -2720,7 +2721,7 @@ async function startPlayback(){
     failures.push("HLS is not supported by this browser");
    }catch(error){failures.push("HLS: "+String((error&&error.message)||error));console.warn(failures[failures.length-1])}
   }
-  throw new Error(failures.join("\\n")||"No playable FLV or HLS URL was returned");
+  throw new Error(failures.join("\n")||"No playable FLV or HLS URL was returned");
  }catch(error){fail(String((error&&error.message)||error))}
  finally{setLoading(false)}
 }
