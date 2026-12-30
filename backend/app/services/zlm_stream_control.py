@@ -232,10 +232,10 @@ async def start_rtp_pusher(
 
 async def stop_rtp_pusher(host: str, http_port: int, secret: str, app: str, stream: str) -> bool:
     url = f"http://{host}:{http_port}/index/api/stopSendRtp"
-    params = {"secret": secret, "vhost": "__defaultVhost__", "app": app, "stream": stream}
+    form_data = {"secret": secret, "vhost": "__defaultVhost__", "app": app, "stream": stream}
     try:
         client = await _get_zlm_client()
-        r = await client.post(url, data=params, timeout=2.0)
+        r = await client.post(url, data=form_data, timeout=2.0)
         if r.status_code < 400:
             data = r.json()
             code = data.get("code")
