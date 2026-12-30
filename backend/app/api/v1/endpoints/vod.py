@@ -646,8 +646,16 @@ async def create_mp4_vod_channel(
                 raise HTTPException(status_code=413, detail=f"File too large (max {settings.VOD_MP4_MAX_MB} MB)")
             await asyncio.to_thread(out.write, chunk)
     except HTTPException:
+        try:
+            await asyncio.to_thread(_os.remove, abs_path)
+        except OSError:
+            pass
         raise
     except Exception as e:
+        try:
+            await asyncio.to_thread(_os.remove, abs_path)
+        except OSError:
+            pass
         raise HTTPException(status_code=500, detail=f"Save failed: {str(e)[:120]}") from e
     finally:
         if out is not None:
