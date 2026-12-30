@@ -1249,7 +1249,6 @@ async def deployment_check(
         )
     )
 
-
     # 9. 关键后台任务启用状态(接线修复后确认各任务开关)
     task_flags = {
         "record_schedule_executor": bool(getattr(_settings, "RECORD_SCHEDULE_EXECUTOR_ENABLED", False)),
