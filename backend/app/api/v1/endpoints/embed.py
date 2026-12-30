@@ -71,7 +71,9 @@ async def create_embed_link(
     base = str(settings.STREAM_EMBED_PUBLIC_BASE_URL or "").strip().rstrip("/")
     if not base:
         base = str(request.base_url).rstrip("/")
-    embed_url = f"{base}/embed/play?token={token}"
+    # Keep the bearer token in the URL fragment: browsers do not send it
+    # to the server or include it in the Referer header.
+    embed_url = f"{base}/embed/play#token={token}"
     iframe_code = f'<iframe src="{embed_url}" width="640" height="360" frameborder="0" allowfullscreen></iframe>'
     return {
         "channel_id": str(resource.gb_id),
