@@ -135,7 +135,7 @@ jobs:
           pip install pytest pytest-asyncio pytest-cov pytest-mock httpx
 
       - name: Run tests
-        # The current PostgreSQL CI baseline is 24.19%; keep a small ratcheting
+        # The current PostgreSQL CI baseline is 24.37%; raise the ratcheting
         # threshold so test failures and coverage regressions block this job.
         env:
           DATABASE_URL: postgresql+asyncpg://postgres:test@localhost:5432/test_db
@@ -144,7 +144,7 @@ jobs:
           MEDIA_SERVER_SECRET: test-media-secret
           APP_ENV: test
         run: |
-          pytest tests/ -v --cov=app --cov-report=xml --cov-report=html --cov-fail-under=24 --ignore=tests/integration
+          pytest tests/ -v --cov=app --cov-report=xml --cov-report=html --cov-fail-under=24.3 --ignore=tests/integration
 
       - name: Upload coverage
         uses: codecov/codecov-action@v4
