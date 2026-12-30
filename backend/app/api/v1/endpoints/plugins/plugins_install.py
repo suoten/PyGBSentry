@@ -7,7 +7,7 @@ import os
 import shutil
 import httpx  # 同步requests→异步httpx，避免阻塞事件循环
 
-from fastapi import APIRouter, UploadFile, File, HTTPException, Depends, Request
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
@@ -58,6 +58,8 @@ router = APIRouter()
 async def upload_plugin(
     request: Request,
     file: UploadFile = File(...),
+    package_sha256: str | None = Form(None),
+    package_signature: str | None = Form(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_superuser),
 ):
@@ -120,7 +122,12 @@ async def upload_plugin(
     try:
         # 运行时安装/升级：先停机，避免旧插件后台任务在 load_plugins 后残留/重复
         await plugin_manager.emit(HOOK_ON_SHUTDOWN)
-        result = await _install_plugin_from_zip(temp_path, current_user.tenant_id or "default")  # 同步requests→异步httpx，避免阻塞事件循环
+        result = await _install_plugin_from_zip(
+            temp_path,
+            current_user.tenant_id or "default",
+            expected_package_sha256=package_sha256,
+            expected_package_signature=package_signature,
+        )  # 同步requests→异步httpx，避免阻塞事件循环
         plugin_id_for_audit = str(result.get("plugin_id") or "unknown")
         op_for_audit = str(result.get("operation") or "install")
         version_for_audit = str(result.get("version") or "")
