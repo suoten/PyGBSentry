@@ -598,6 +598,24 @@ def _vod_mp4_stream_id(channel_id: str) -> str:
     return f"mp4_{str(channel_id)}"
 
 
+def _vod_mp4_node_connection(node):
+    """Resolve connection details from the RuntimeMediaNode returned by selectors."""
+    if node:
+        host = node.host or settings.MEDIA_SERVER_HOST
+        http_port = int(node.http_port or settings.MEDIA_SERVER_HTTP_PORT)
+        # RuntimeMediaNode.secret is already decrypted by _to_runtime().
+        secret = str(node.secret or settings.MEDIA_SERVER_SECRET or "")
+        public_host = node.public_host or settings.STREAM_PUBLIC_HOST or host
+        public_http_port = int(node.public_http_port or settings.STREAM_PUBLIC_HTTP_PORT or http_port)
+    else:
+        host = settings.MEDIA_SERVER_HOST
+        http_port = int(settings.MEDIA_SERVER_HTTP_PORT)
+        secret = settings.MEDIA_SERVER_SECRET or ""
+        public_host = settings.STREAM_PUBLIC_HOST or host
+        public_http_port = int(settings.STREAM_PUBLIC_HTTP_PORT or http_port)
+    return host, http_port, secret, public_host, public_http_port
+
+
 def _vod_mp4_abs_path(tenant_id: str, file_name: str) -> str:
     """Resolve a tenant-owned MP4 path and reject traversal and symlink escapes."""
     tenant = str(tenant_id or "")
@@ -857,9 +875,7 @@ async def play_mp4_vod_channel(
         if not node:
             node = await select_best_db_node(node_db)
     _node_id = str(node.id) if node else None
-    host = (node.host if node else None) or settings.MEDIA_SERVER_HOST
-    http_port = int((node.http_port if node else 0) or settings.MEDIA_SERVER_HTTP_PORT)
-    secret = str((node.secret if node else "") or settings.MEDIA_SERVER_SECRET or "")
+    host, http_port, secret, public_host, public_http_port = _vod_mp4_node_connection(node)
     if not host or http_port <= 0:
         raise HTTPException(status_code=503, detail="Media node not configured")
 
@@ -898,8 +914,6 @@ async def play_mp4_vod_channel(
     from app.api.v1.endpoints.stream._response import _build_play_urls
 
     https_port = int(settings.STREAM_PUBLIC_HTTPS_PORT or 0)
-    public_host = (str(node.public_host) if node and getattr(node, "public_host", None) else None) or settings.STREAM_PUBLIC_HOST or host
-    public_http_port = int((node.public_http_port if node else 0) or settings.STREAM_PUBLIC_HTTP_PORT or http_port)
     urls = _build_play_urls(
         settings.VOD_MP4_APP,
         stream_id,
