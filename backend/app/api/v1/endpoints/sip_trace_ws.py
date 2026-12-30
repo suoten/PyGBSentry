@@ -29,18 +29,12 @@ class SipTraceManager:
     async def connect(self, websocket: WebSocket, tenant_id: str):
         await websocket.accept()
         self.active_connections.append((websocket, tenant_id))
-        recent_traces = _tenant_scoped_recent_traces(
-            plugin_manager.recent_sip_traces, tenant_id
-        )
+        recent_traces = _tenant_scoped_recent_traces(plugin_manager.recent_sip_traces, tenant_id)
         if recent_traces:
-            await websocket.send_text(
-                json.dumps({"type": "init", "data": recent_traces})
-            )
+            await websocket.send_text(json.dumps({"type": "init", "data": recent_traces}))
 
     def disconnect(self, websocket: WebSocket):
-        self.active_connections = [
-            (ws, tid) for ws, tid in self.active_connections if ws is not websocket
-        ]
+        self.active_connections = [(ws, tid) for ws, tid in self.active_connections if ws is not websocket]
 
     async def broadcast_trace(self, trace_data: dict, tenant_id: str):
         if not self.active_connections:
@@ -56,14 +50,8 @@ class SipTraceManager:
             except (RuntimeError, ConnectionError, OSError):
                 dead_connections.append(connection)
         if dead_connections:
-            self.active_connections = [
-                (ws, tid)
-                for ws, tid in self.active_connections
-                if ws not in dead_connections
-            ]
-            logger.debug(
-                f"Cleaned up {len(dead_connections)} dead SIP trace WebSocket connections"
-            )
+            self.active_connections = [(ws, tid) for ws, tid in self.active_connections if ws not in dead_connections]
+            logger.debug(f"Cleaned up {len(dead_connections)} dead SIP trace WebSocket connections")
 
 
 sip_trace_manager = SipTraceManager()
@@ -104,9 +92,7 @@ async def websocket_sip_trace(websocket: WebSocket, ticket: str = ""):
                     break
 
         # P2-fix: 添加 name 参数便于 asyncio.all_tasks() 排查
-        heartbeat_task = asyncio.create_task(
-            _heartbeat(), name="sip_trace_ws_heartbeat"
-        )
+        heartbeat_task = asyncio.create_task(_heartbeat(), name="sip_trace_ws_heartbeat")
         try:
             while True:
                 await websocket.receive_text()
