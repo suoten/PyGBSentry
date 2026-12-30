@@ -2,7 +2,7 @@
 
 解决 wvp #2033/#1846 类 iframe 嵌入痛点:
     * POST /links   —— 登录用户为通道生成**长周期 HMAC 嵌入令牌**(仅绑定通道,
-                       不含密钥;默认最长 7 天,可配置)与嵌入页地址 + iframe 代码;
+                       不含密钥;默认最长 24 小时,可配置)与嵌入页地址 + iframe 代码;
     * POST /resolve —— 嵌入页用令牌换发短周期(300s)播放地址:按需触发 SIP 点播,
                        等流就绪后返回带一次性 playToken 的 flv/hls 等 URL。
     * GET  /embed/play(挂在 main.py 根路由)—— 极简无框播放页(可被第三方 iframe 嵌入,
@@ -67,7 +67,7 @@ async def create_embed_link(
     # token to the resource's tenant, not the issuer's default tenant.
     tenant_id = str(resource.tenant_id or tenant_id)
 
-    max_hours = max(1, int(settings.STREAM_EMBED_MAX_TTL_HOURS or 168))
+    max_hours = max(1, int(settings.STREAM_EMBED_MAX_TTL_HOURS or 24))
     ttl_hours = max(1, min(int(payload.ttl_hours or 24), max_hours))
     token, exp = issue_embed_token(tenant_id, str(resource.gb_id), ttl_hours, issued_by=current_user.username or "")
 
@@ -77,7 +77,7 @@ async def create_embed_link(
     base = str(settings.STREAM_EMBED_PUBLIC_BASE_URL or "").strip()
     if not base:
         base = str(request.base_url).strip()
-    if any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in base) or any(ch in base for ch in '<>"\\\\'):
+    if any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in base) or any(ch in base for ch in '<>"\\'):
         raise HTTPException(status_code=500, detail="Invalid embed public base URL")
     try:
         parsed_base = _urlsplit(base)
