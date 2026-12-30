@@ -304,10 +304,7 @@ def _install_plugin_sandbox_builtin_guard(plugin_id: str) -> dict:
                     # 模块级 open('w') 可绕过沙箱。现 depth>0 仅当直接调用方为
                     # 内部模块（import 机制正常加载路径，如 encodings 惰性加载）
                     # 时豁免；插件模块级调用仍走下方检查。
-                    if _depth > 0 and (
-                        _caller is None
-                        or _is_internal_caller(_caller.f_globals.get("__name__", ""), _caller)
-                    ):
+                    if _depth > 0 and (_caller is None or _is_internal_caller(_caller.f_globals.get("__name__", ""), _caller)):
                         return orig(*args, **kwargs)
                     _token = _sandbox_reentrancy_depth.set(_depth + 1)
                     try:
@@ -362,17 +359,13 @@ def _install_plugin_sandbox_builtin_guard(plugin_id: str) -> dict:
                     frame = _inspect_ref.currentframe()
                     caller = frame.f_back if frame else None
                     depth = _sandbox_reentrancy_depth.get()
-                    if depth > 0 and (
-                        caller is None
-                        or _is_internal_caller(caller.f_globals.get("__name__", ""), caller)
-                    ):
+                    if depth > 0 and (caller is None or _is_internal_caller(caller.f_globals.get("__name__", ""), caller)):
                         return orig(*args, **kwargs)
                     token = _sandbox_reentrancy_depth.set(depth + 1)
                     try:
                         if _is_direct_plugin_caller(caller, pid):
                             raise RuntimeError(
-                                f"[Sandbox] Plugin '{pid}' attempted runtime import; "
-                                "runtime imports are blocked by the plugin sandbox"
+                                f"[Sandbox] Plugin '{pid}' attempted runtime import; runtime imports are blocked by the plugin sandbox"
                             )
                         return orig(*args, **kwargs)
                     finally:
