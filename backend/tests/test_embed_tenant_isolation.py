@@ -79,3 +79,88 @@ async def test_superuser_embed_link_uses_channel_tenant_in_token(monkeypatch):
     assert response["embed_url"].startswith("https://example.test/embed/play#token=")
     assert "?token=" not in response["embed_url"]
     assert issued["channel_id"] == "channel-1"
+
+
+@pytest.mark.asyncio
+async def test_revoke_embed_token_persists_jti_for_same_tenant(monkeypatch):
+    claims = {
+        "tenant": "tenant-a",
+        "channel": "channel-1",
+        "jti": "embed-jti-123",
+        "exp": 2_000_000_000,
+    }
+    monkeypatch.setattr(embed, "verify_embed_token", lambda _token: claims)
+    resource = SimpleNamespace(gb_id="channel-1", tenant_id="tenant-a")
+
+    class _RevocationDB(_DB):
+        def __init__(self):
+            super().__init__(resource)
+            self.added = None
+            self.committed = False
+
+        async def get(self, model, jti):
+            assert model is embed.EmbedTokenRevocation
+            assert jti == "embed-jti-123"
+            return None
+
+        def add(self, row):
+            self.added = row
+
+        async def commit(self):
+            self.committed = True
+
+    db = _RevocationDB()
+    user = SimpleNamespace(is_superuser=False, tenant_id="tenant-a", id="user-123")
+    result = await embed.revoke_embed_link(SimpleNamespace(token="signed-token"), db, user)
+
+    assert result == {"revoked": True, "already_revoked": False}
+    assert db.committed is True
+    assert db.added.jti == "embed-jti-123"
+    assert db.added.tenant_id == "tenant-a"
+    assert db.added.channel_id == "channel-1"
+    assert db.added.revoked_by == "user-123"
+    assert "tenant-a" in db.statement.compile().params.values()
+
+
+@pytest.mark.asyncio
+async def test_revoke_embed_token_rejects_other_tenant(monkeypatch):
+    monkeypatch.setattr(
+        embed,
+        "verify_embed_token",
+        lambda _token: {
+            "tenant": "tenant-a",
+            "channel": "channel-1",
+            "jti": "embed-jti-123",
+            "exp": 2_000_000_000,
+        },
+    )
+    db = _DB()
+    user = SimpleNamespace(is_superuser=False, tenant_id="tenant-b", id="user-456")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await embed.revoke_embed_link(SimpleNamespace(token="signed-token"), db, user)
+
+    assert exc_info.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_revoked_embed_token_is_rejected_during_resolve():
+    class _RevokedDB:
+        async def get(self, model, jti):
+            assert model is embed.EmbedTokenRevocation
+            assert jti == "revoked-jti"
+            return SimpleNamespace(jti=jti)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await embed._ensure_embed_token_not_revoked(_RevokedDB(), {"jti": "revoked-jti"})
+
+    assert exc_info.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_legacy_embed_token_without_jti_remains_compatible():
+    class _LegacyDB:
+        async def get(self, *_args):
+            raise AssertionError("legacy token must not perform revocation lookup")
+
+    await embed._ensure_embed_token_not_revoked(_LegacyDB(), {"tenant": "tenant-a", "channel": "channel-1"})
