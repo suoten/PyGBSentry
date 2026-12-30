@@ -47,7 +47,7 @@ _ZLM_SECRET_CACHE: dict[str, tuple[bool, float]] = {}
 _ZLM_SECRET_CACHE_TTL = 30.0
 _ZLM_SECRET_CACHE_MAX = 64
 _ZLM_NODE_SECRET_INDEX: dict[str, str] = {}
-_ZLM_NODE_SECRET_INDEX_UPDATED_AT = 0.0
+_ZLM_NODE_SECRET_INDEX_UPDATED_AT = -1.0
 _ZLM_NODE_SECRET_INDEX_GENERATION = 0
 _ZLM_NODE_SECRET_INDEX_TTL = 30.0
 _ZLM_NODE_SECRET_INDEX_LOCK = asyncio.Lock()
@@ -57,6 +57,9 @@ _ZLM_NODE_SECRET_INDEX_GENERATION = 0
 # IP/window, with the number of suppressed attempts included in the next row.
 _ZLM_FAILURE_AUDIT_WINDOW = 60.0
 _ZLM_FAILURE_AUDIT_MAX_KEYS = 1024
+_ZLM_FAILURE_AUDIT_GLOBAL_MAX = 60
+_ZLM_FAILURE_AUDIT_GLOBAL_WINDOW_START = -1.0
+_ZLM_FAILURE_AUDIT_GLOBAL_COUNT = 0
 _ZLM_FAILURE_AUDIT: dict[str, tuple[float, int, float]] = {}
 
 
@@ -86,7 +89,7 @@ def invalidate_zlm_secret_cache() -> None:
     global _ZLM_NODE_SECRET_INDEX_UPDATED_AT, _ZLM_NODE_SECRET_INDEX_GENERATION
     _ZLM_SECRET_CACHE.clear()
     _ZLM_NODE_SECRET_INDEX.clear()
-    _ZLM_NODE_SECRET_INDEX_UPDATED_AT = 0.0
+    _ZLM_NODE_SECRET_INDEX_UPDATED_AT = -1.0
     _ZLM_NODE_SECRET_INDEX_GENERATION += 1
 
 
@@ -94,7 +97,7 @@ async def _refresh_zlm_node_secret_index(session=None) -> bool:
     """Build a short-lived HMAC -> node-id index instead of decrypting every row per hook."""
     global _ZLM_NODE_SECRET_INDEX, _ZLM_NODE_SECRET_INDEX_UPDATED_AT
     now = time.monotonic()
-    if now - _ZLM_NODE_SECRET_INDEX_UPDATED_AT < _ZLM_NODE_SECRET_INDEX_TTL:
+    if _ZLM_NODE_SECRET_INDEX_UPDATED_AT > 0 and now - _ZLM_NODE_SECRET_INDEX_UPDATED_AT < _ZLM_NODE_SECRET_INDEX_TTL:
         return True
     async with _ZLM_NODE_SECRET_INDEX_LOCK:
         now = time.monotonic()
@@ -130,6 +133,7 @@ async def _refresh_zlm_node_secret_index(session=None) -> bool:
 
 
 def _should_audit_failed_secret(client_ip: str) -> tuple[bool, int]:
+    global _ZLM_FAILURE_AUDIT_GLOBAL_WINDOW_START, _ZLM_FAILURE_AUDIT_GLOBAL_COUNT
     now = time.monotonic()
     stale = [
         ip
@@ -152,6 +156,17 @@ def _should_audit_failed_secret(client_ip: str) -> tuple[bool, int]:
             count = previous_count + 1
             _ZLM_FAILURE_AUDIT[client_ip] = (window_start, count, now)
             should_write = False
+    if should_write:
+        if (
+            _ZLM_FAILURE_AUDIT_GLOBAL_WINDOW_START < 0
+            or now - _ZLM_FAILURE_AUDIT_GLOBAL_WINDOW_START >= _ZLM_FAILURE_AUDIT_WINDOW
+        ):
+            _ZLM_FAILURE_AUDIT_GLOBAL_WINDOW_START = now
+            _ZLM_FAILURE_AUDIT_GLOBAL_COUNT = 0
+        if _ZLM_FAILURE_AUDIT_GLOBAL_COUNT >= _ZLM_FAILURE_AUDIT_GLOBAL_MAX:
+            should_write = False
+        else:
+            _ZLM_FAILURE_AUDIT_GLOBAL_COUNT += 1
     if len(_ZLM_FAILURE_AUDIT) > _ZLM_FAILURE_AUDIT_MAX_KEYS:
         oldest = sorted(_ZLM_FAILURE_AUDIT.items(), key=lambda item: item[1][2])[
             : len(_ZLM_FAILURE_AUDIT) - _ZLM_FAILURE_AUDIT_MAX_KEYS
