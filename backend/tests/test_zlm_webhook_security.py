@@ -82,6 +82,8 @@ def test_global_audit_write_cap_limits_distributed_failures(monkeypatch):
 @pytest.mark.asyncio
 async def test_node_secret_index_is_cached_and_explicitly_invalidated(monkeypatch):
     monkeypatch.setattr(hook.settings, "SECRET_KEY", "test-secret-key")
+    # Simulate process startup: monotonic time can be less than the 30s cache TTL.
+    monkeypatch.setattr(hook.time, "monotonic", lambda: 1.0)
     monkeypatch.setattr(hook, "_ZLM_NODE_SECRET_INDEX", {})
     monkeypatch.setattr(hook, "_ZLM_NODE_SECRET_INDEX_UPDATED_AT", 0.0)
     monkeypatch.setattr(hook, "_ZLM_NODE_SECRET_INDEX_LOCK", asyncio.Lock())
