@@ -67,6 +67,26 @@ class TestMp4CandidateNodeScheduling(IsolatedAsyncioTestCase):
         self.assertIsNotNone(selected)
         self.assertEqual(selected.id, "b")
 
+    async def test_scheduler_keeps_embedded_candidate_when_external_nodes_are_filtered(self):
+        from app.core import media_nodes_db as mod
+
+        embedded = mod.RuntimeMediaNode("embedded", "127.0.0.1", 80, 30000, "127.0.0.1", 80, "secret")
+        external_db_node = SimpleNamespace(id="external")
+
+        class CandidateDB:
+            async def execute(self, *args, **kwargs):
+                return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [external_db_node]))
+
+        async def fake_health(node):
+            return node, 0, True
+
+        with mock.patch.object(mod, "list_db_media_nodes", new=mock.AsyncMock(return_value=[embedded])):
+            with mock.patch.object(mod, "_async_get_stream_count", side_effect=fake_health):
+                selected = await mod.select_best_db_node(CandidateDB(), candidate_node_ids=["embedded"])
+
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected.id, "embedded")
+
     async def test_scheduler_fallback_cannot_reintroduce_out_of_group_node(self):
         from app.core import media_nodes_db as mod
 
