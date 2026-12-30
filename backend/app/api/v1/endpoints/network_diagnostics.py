@@ -393,10 +393,10 @@ async def sip_server_probe(
     try:
         if transport.lower() == "udp":
             # UDP: 使用 asyncio Datagram
-            result = await _sip_probe_udp(host, port, sip_options.encode(), timeout)
+            result = await _sip_probe_udp(target_ip, port, sip_options.encode(), timeout)
         else:
             # TCP: 使用 asyncio.open_connection
-            result = await _sip_probe_tcp(host, port, sip_options.encode(), timeout)
+            result = await _sip_probe_tcp(target_ip, port, sip_options.encode(), timeout)
 
         elapsed_ms = round((asyncio.get_running_loop().time() - start) * 1000, 2)
         result["latency_ms"] = elapsed_ms
