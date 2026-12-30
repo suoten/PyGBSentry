@@ -7,6 +7,7 @@ import pytest
 from app.core.embed_security import (
     embed_script_json,
     validated_embed_frame_ancestors,
+    validated_embed_public_base,
     validated_embed_script_asset,
 )
 
@@ -73,3 +74,31 @@ def test_frame_ancestors_accepts_only_explicit_https_sources():
 def test_frame_ancestors_rejects_unsafe_sources(value):
     with pytest.raises(ValueError):
         validated_embed_frame_ancestors(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("https://embed.example.com/prefix/", "https://embed.example.com/prefix"),
+        ("http://localhost:8080/", "http://localhost:8080"),
+    ],
+)
+def test_public_embed_base_accepts_http_s_origins_and_paths(value, expected):
+    assert validated_embed_public_base(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "javascript:alert(1)",
+        "https://user:pass@example.com",
+        "https://example.com/?next=https://evil.example",
+        "https://example.com/#fragment",
+        "https://example.com/%2e%2e/evil",
+        'https://example.com/"><script>',
+        "https://example.com/\\\\evil",
+    ],
+)
+def test_public_embed_base_rejects_injection_and_unsafe_url_forms(value):
+    with pytest.raises(ValueError):
+        validated_embed_public_base(value)
