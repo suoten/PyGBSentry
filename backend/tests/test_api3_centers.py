@@ -11,14 +11,9 @@ release_center：diff 查询、publish confirm_token 校验、rollback 拒绝。
   —— FIX: [2026-08-22 P1] 已修复：hints 改为 list[ValidationIssue]，接口恢复 200。
 """
 
-import os
-import sys
 import uuid
 
 from httpx import AsyncClient
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from api_test_common import admin_headers  # noqa: E402
 
 
 # ---------------- audit_center ----------------
