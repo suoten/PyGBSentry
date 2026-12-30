@@ -211,7 +211,7 @@ async def test_release_center_publish_invalid_token_400(client: AsyncClient, adm
         json={"draft_id": draft["draft_id"], "confirm_token": "wrong-token"},
     )
     assert resp.status_code == 400
-    assert "confirm_token" in resp.json()["detail"]
+    assert "RELEASE_CONFIRM_TOKEN" in resp.json()["detail"]
 
 
 async def test_release_center_publish_empty_token_400(client: AsyncClient, admin_headers: dict):
