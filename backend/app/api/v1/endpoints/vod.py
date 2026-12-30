@@ -904,12 +904,19 @@ async def play_mp4_vod_channel(
             eligible_ids = [str(item.id) for item in eligible_nodes]
             active_id = await get_active_media_node_id(node_db)
             active_node = next(
-                (item for item in eligible_nodes if str(item.id) == str(active_id)), None
+                (
+                    item
+                    for item in eligible_nodes
+                    if str(item.id) == str(active_id)
+                ),
+                None,
             )
             if active_node is not None:
                 node = _to_runtime(active_node)
             else:
-                node = await select_best_db_node(node_db, candidate_node_ids=eligible_ids)
+                node = await select_best_db_node(
+                    node_db, candidate_node_ids=eligible_ids
+                )
             if node is None:
                 raise HTTPException(
                     status_code=503,
