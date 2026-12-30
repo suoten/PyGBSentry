@@ -342,7 +342,7 @@ async def _validate_digest_replay(auth_params: dict, fallback_user: str) -> tupl
     if len(parts) != 3:
         return False, "invalid nonce format"
     ts_str, rnd, sig = parts
-    if not ts_str.isdecimal() or len(rnd) != 16 or any(ch not in "0123456789abcdefABCDEF" for ch in rnd):
+    if not ts_str or any(ch not in "0123456789" for ch in ts_str) or len(rnd) != 16 or any(ch not in "0123456789abcdefABCDEF" for ch in rnd):
         return False, "invalid nonce format"
     if len(sig) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in sig):
         return False, "invalid nonce signature format"
