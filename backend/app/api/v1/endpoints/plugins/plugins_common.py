@@ -1261,6 +1261,21 @@ async def _install_plugin_from_zip(
         else:
             _verify_file_sha256(temp_path, expected_package_sha256)
 
+    # Verify package provenance before inspecting/extracting files or replacing an
+    # existing plugin directory. A bad signature must never leave untrusted files
+    # on disk or destroy the previously installed version.
+    if expected_package_signature:
+        pub = (settings.PLUGIN_PACKAGE_ED25519_PUBLIC_KEY or "").strip() or (
+            settings.LICENSE_ED25519_PUBLIC_KEY or ""
+        ).strip()
+        if not pub:
+            raise HTTPException(status_code=400, detail="Plugin package signature verification public key not configured: PLUGIN_PACKAGE_ED25519_PUBLIC_KEY / LICENSE_ED25519_PUBLIC_KEY")  # i18n
+        if not actual_sha:
+            actual_sha = _sha256_hex_of_file(temp_path)
+        ok = verify_ed25519_signature({"package_sha256": actual_sha}, expected_package_signature, pub)
+        if not ok:
+            raise HTTPException(status_code=400, detail="Plugin package signature verification failed: package_signature mismatch")
+
     with zipfile.ZipFile(temp_path, "r") as zip_ref:
         file_list = zip_ref.namelist()
 
@@ -1315,18 +1330,6 @@ async def _install_plugin_from_zip(
             if license_data:
                 verify_plugin_license(metadata, license_data, tenant_id)
         _validate_plugin_menu_conflicts(metadata or {}, plugin_id)
-
-        if expected_package_signature:
-            pub = (settings.PLUGIN_PACKAGE_ED25519_PUBLIC_KEY or "").strip() or (
-                settings.LICENSE_ED25519_PUBLIC_KEY or ""
-            ).strip()
-            if not pub:
-                raise HTTPException(status_code=400, detail="Plugin package signature verification public key not configured: PLUGIN_PACKAGE_ED25519_PUBLIC_KEY / LICENSE_ED25519_PUBLIC_KEY")  # i18n
-            if not actual_sha:
-                actual_sha = _sha256_hex_of_file(temp_path)
-            ok = verify_ed25519_signature({"package_sha256": actual_sha}, expected_package_signature, pub)
-            if not ok:
-                raise HTTPException(status_code=400, detail="Plugin package signature verification failed: package_signature mismatch")  # i18n
 
         try:
             await _ensure_plugin_dependencies_installed(plugin_id, target_dir, metadata or {}, file_list)  # 同步requests→异步httpx，避免阻塞事件循环
