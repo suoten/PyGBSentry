@@ -318,9 +318,8 @@ def _install_plugin_sandbox_builtin_guard(plugin_id: str) -> dict:
                                 mode = str(kwargs["mode"])
                             _wants_write = "+" in mode or mode.replace("b", "") != "r"
                             if _wants_write:
-                                # FIXED: [2026-10-11] 官方插件需要运行期写文件（巡检报告/上传状态）。
-                                # 放行到两类白名单目录：<backend>/data/** 与插件自身目录 plugins/<pid>/**；
-                                # 其余路径仍一律拦截。
+                                # Plugins may write only to their own dedicated plugins/<pid>/data/** directory.
+                                # Host data and other plugins' directories are never writable from plugin code.
                                 _target = str(args[0]) if args else ""
                                 if _target and _is_writable_plugin_path(_target, pid):
                                     return orig(*args, **kwargs)
