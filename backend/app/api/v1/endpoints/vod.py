@@ -77,6 +77,12 @@ class VodQualityReport(BaseModel):
     error_count: int
 
 
+def _scope_vod_record_to_tenant(stmt, current_user: User):
+    """Apply consistent record and device tenant ownership to VOD queries."""
+    stmt = _scope_vod_record_to_tenant(stmt, current_user)
+    return stmt
+
+
 @router.get("/vod/play/{record_id}")
 async def vod_play(
     record_id: str,
@@ -103,8 +109,7 @@ async def vod_play(
         .join(Asset, Asset.id == Record.asset_id)
         .where(Record.id == record_id)
     )
-    if not current_user.is_superuser:
-        stmt = stmt.where(Asset.tenant_id == (current_user.tenant_id or "default"))
+    stmt = _scope_vod_record_to_tenant(stmt, current_user)
 
     result = await db.execute(stmt)
     row = result.first()
@@ -231,8 +236,7 @@ async def get_vod_sources(
         .join(Asset, Asset.id == Record.asset_id)
         .where(Record.id == record_id)
     )
-    if not current_user.is_superuser:
-        stmt = stmt.where(Asset.tenant_id == (current_user.tenant_id or "default"))
+    stmt = _scope_vod_record_to_tenant(stmt, current_user)
 
     result = await db.execute(stmt)
     row = result.first()
@@ -279,8 +283,7 @@ async def get_vod_stream_url(
         .join(Asset, Asset.id == Record.asset_id)
         .where(Record.id == record_id)
     )
-    if not current_user.is_superuser:
-        stmt = stmt.where(Asset.tenant_id == (current_user.tenant_id or "default"))
+    stmt = _scope_vod_record_to_tenant(stmt, current_user)
 
     result = await db.execute(stmt)
     row = result.first()
@@ -481,8 +484,7 @@ async def get_optimized_vod_url(
         .join(Asset, Asset.id == Record.asset_id)
         .where(Record.id == record_id)
     )
-    if not current_user.is_superuser:
-        stmt = stmt.where(Asset.tenant_id == (current_user.tenant_id or "default"))
+    stmt = _scope_vod_record_to_tenant(stmt, current_user)
 
     result = await db.execute(stmt)
     row = result.first()
