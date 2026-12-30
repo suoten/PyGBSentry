@@ -903,13 +903,18 @@ async def play_mp4_vod_channel(
 
             eligible_ids = [str(item.id) for item in eligible_nodes]
             active_id = await get_active_media_node_id(node_db)
-            active_node = next((item for item in eligible_nodes if str(item.id) == str(active_id)), None)
+            active_node = next(
+                (item for item in eligible_nodes if str(item.id) == str(active_id)), None
+            )
             if active_node is not None:
                 node = _to_runtime(active_node)
             else:
                 node = await select_best_db_node(node_db, candidate_node_ids=eligible_ids)
             if node is None:
-                raise HTTPException(status_code=503, detail="No healthy media node is available in the MP4 storage group")
+                raise HTTPException(
+                    status_code=503,
+                    detail="No healthy media node is available in the MP4 storage group",
+                )
     _node_id = str(node.id) if node else None
     host, http_port, secret, public_host, public_http_port = _vod_mp4_node_connection(node)
     if not host or http_port <= 0:
