@@ -166,9 +166,25 @@ async def vod_quality_report(
     """
     from app.services.vod_quality_monitor import VodQualityMetrics
 
+    # Session IDs are client-supplied. Resolve the session first, then authorize
+    # it against the recording's persisted tenant ownership before mutating metrics.
+    session = await vod_quality_monitor.get_session(report.session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Playback session not found")
+
+    stmt = select(Record, Asset).join(Asset, Asset.id == Record.asset_id).where(Record.id == session.record_id)
+    if not current_user.is_superuser:
+        tenant_id = current_user.tenant_id or "default"
+        stmt = stmt.where(Record.tenant_id == tenant_id, Asset.tenant_id == tenant_id)
+
+    result = await db.execute(stmt)
+    if not result.first():
+        # Return the same response for missing and foreign-tenant recordings.
+        raise HTTPException(status_code=404, detail="Playback session not found")
+
     metrics = VodQualityMetrics(
-        record_id="",
-        source_url="",
+        record_id=session.record_id,
+        source_url=session.quality_metrics.source_url,
         buffer_duration_ms=report.buffer_duration_ms,
         bitrate_kbps=report.bitrate_kbps,
         fps=report.fps,
@@ -179,17 +195,17 @@ async def vod_quality_report(
 
     await vod_quality_monitor.update_metrics(report.session_id, metrics)
 
-    # 获取调整建议
+    # The session may have been closed while the report was being processed.
     session = await vod_quality_monitor.get_session(report.session_id)
-    if session:
-        suggestion = {
-            "quality_level": session.quality_metrics.quality_level.value,
-            "quality_score": session.quality_metrics.score,
-            "buffer_state": session.quality_metrics.buffer_state.value,
-            "recommend_switch": session.current_source_index > 0,
-        }
-    else:
-        suggestion = {}
+    if not session:
+        raise HTTPException(status_code=404, detail="Playback session not found")
+
+    suggestion = {
+        "quality_level": session.quality_metrics.quality_level.value,
+        "quality_score": session.quality_metrics.score,
+        "buffer_state": session.quality_metrics.buffer_state.value,
+        "recommend_switch": session.current_source_index > 0,
+    }
 
     return {"received": True, "suggestion": suggestion}
 
