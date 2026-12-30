@@ -620,6 +620,7 @@ def _validate_mp4_header(header: bytes) -> None:
 def _open_vod_mp4_file(path: str):
     """Create an exclusive upload file with owner-only permissions."""
     flags = _os.O_WRONLY | _os.O_CREAT | _os.O_EXCL
+    flags |= getattr(_os, "O_BINARY", 0)
     flags |= getattr(_os, "O_NOFOLLOW", 0)
     descriptor = _os.open(path, flags, 0o600)
     try:
