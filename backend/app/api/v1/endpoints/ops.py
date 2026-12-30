@@ -502,7 +502,6 @@ async def list_backups(
 
 
 import re as _re
-from loguru import logger
 
 _SAFE_COL_RE = _re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
