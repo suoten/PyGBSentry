@@ -2704,12 +2704,16 @@ async def embed_play_page():
     )
     script_origins = " ".join(sorted({origin for origin in (flv_origin, hls_origin) if origin}))
     script_sources = f"'self' 'nonce-{nonce}' 'strict-dynamic' {script_origins}".strip()
+    connect_sources = SecurityHeadersMiddleware._build_connect_sources()
+    media_sources = ["'self'", "blob:", "data:"] + [
+        source for source in connect_sources if source.startswith(("http://", "https://"))
+    ]
     csp = (
         "default-src 'none'; "
         f"script-src {script_sources}; "
         "style-src 'self' 'unsafe-inline'; "
-        "connect-src 'self' http: https: ws: wss:; "
-        "media-src 'self' blob: data: http: https:; "
+        f"connect-src {' '.join(connect_sources)}; "
+        f"media-src {' '.join(media_sources)}; "
         "worker-src 'self' blob:; "
         "img-src 'self' data:; font-src 'self' data:; "
         f"frame-ancestors {frame_ancestors}; "
