@@ -174,16 +174,20 @@ async def resolve_embed_link(
     channel_id = str(claims.get("channel") or "")
 
     resource = (
-        await db.execute(
-            select(Resource)
-            .where(
-                Resource.node_type == "channel",
-                Resource.gb_id == channel_id,
-                Resource.tenant_id == tenant_id,
+        (
+            await db.execute(
+                select(Resource)
+                .where(
+                    Resource.node_type == "channel",
+                    Resource.gb_id == channel_id,
+                    Resource.tenant_id == tenant_id,
+                )
+                .limit(1)
             )
-            .limit(1)
         )
-    ).scalars().first()
+        .scalars()
+        .first()
+    )
     if not resource:
         raise HTTPException(status_code=404, detail="Channel not found")
     asset = (await db.execute(select(Asset).where(Asset.id == getattr(resource, "asset_id", None)).limit(1))).scalars().first()
