@@ -179,10 +179,7 @@ async def vod_quality_report(
     )
     if not current_user.is_superuser:
         tenant_id = current_user.tenant_id or "default"
-        stmt = stmt.where(
-            Record.tenant_id == tenant_id,
-            Asset.tenant_id == tenant_id,
-        )
+        stmt = stmt.where(Record.tenant_id == tenant_id, Asset.tenant_id == tenant_id)
 
     result = await db.execute(stmt)
     if not result.first():
