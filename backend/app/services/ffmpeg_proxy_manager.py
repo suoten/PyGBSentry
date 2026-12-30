@@ -199,7 +199,7 @@ class FfmpegProxyManager:
             "-loglevel",
             "warning",
             "-protocol_whitelist",
-            _PROTOCOL_WHITELIST,
+            "file," + _PROTOCOL_WHITELIST,
             "-re",
             *self._seek_args(seek_seconds),
             "-i",
