@@ -677,7 +677,6 @@ async def export_media_nodes_json(
                 # FIX [2026-07-17 P0]: 必须导出明文 secret，外置 ZLM 节点才能用此值鉴权；
                 # node.secret 列存 AES-256-GCM 密文，直接导出会导致外置 ZLM 配置错误。
                 "secret": getattr(node, "decrypted_secret", None) or "",
-                "mp4_storage_group": getattr(node, "mp4_storage_group", None),
             }
         )
     return {"items": out}
@@ -705,7 +704,6 @@ async def export_media_nodes_env(
                 "public_http_port": public_http_port,
                 # FIX [2026-07-17 P0]: env 导出同样需要明文 secret
                 "secret": getattr(node, "decrypted_secret", None) or "",
-                "mp4_storage_group": getattr(node, "mp4_storage_group", None),
             }
         )
     json_text = json.dumps(items, ensure_ascii=False)
