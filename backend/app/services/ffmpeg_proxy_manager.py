@@ -37,8 +37,8 @@ class FfmpegProxyManager:
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._lifecycle_lock = threading.Lock()
         self._procs: dict[str, FfmpegProcessInfo] = {}
+        self._generations: dict[str, int] = {}
 
     @staticmethod
     def _source_id(value: str) -> str:
@@ -208,37 +208,44 @@ class FfmpegProxyManager:
         return self._start(sid, args, (str(candidate), safe_output))
 
     def _start(self, sid: str, args: list[str], redactions: tuple[str, ...]) -> FfmpegProcessInfo:
-        # Serialize lifecycle operations, but never hold the process registry lock
-        # while waiting for an FFmpeg process to exit.
-        with self._lifecycle_lock:
-            with self._lock:
-                previous = self._procs.pop(sid, None)
-            if previous:
-                self._stop_process(previous)
-            try:
-                proc = subprocess.Popen(
-                    args,
-                    shell=False,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    bufsize=1,
-                    close_fds=True,
-                )
-            except (FileNotFoundError, OSError, PermissionError) as exc:
-                logger.error("FFmpeg start failed: {}", exc)
-                raise ValueError(f"FFmpeg 进程启动失败: {exc}") from exc
-            info = FfmpegProcessInfo(
-                source_id=sid,
-                cmd="ffmpeg <structured arguments redacted>",
-                started_at=time.time(),
-                proc=proc,
+        # A generation token prevents an older concurrent start from replacing a
+        # newer start/stop request. Process termination always happens outside
+        # the short-lived registry lock.
+        with self._lock:
+            generation = self._generations.get(sid, 0) + 1
+            self._generations[sid] = generation
+            previous = self._procs.pop(sid, None)
+        if previous:
+            self._stop_process(previous)
+        try:
+            proc = subprocess.Popen(
+                args,
+                shell=False,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                close_fds=True,
             )
-            with self._lock:
+        except (FileNotFoundError, OSError, PermissionError) as exc:
+            logger.error("FFmpeg start failed: {}", exc)
+            raise ValueError(f"FFmpeg 进程启动失败: {exc}") from exc
+        info = FfmpegProcessInfo(
+            source_id=sid,
+            cmd="ffmpeg <structured arguments redacted>",
+            started_at=time.time(),
+            proc=proc,
+        )
+        with self._lock:
+            superseded = self._generations.get(sid) != generation
+            if not superseded:
                 self._procs[sid] = info
-            self._attach_logger(info, redactions)
-            return info
+        if superseded:
+            self._stop_process(info)
+            raise ValueError("FFmpeg start was superseded by a newer lifecycle request")
+        self._attach_logger(info, redactions)
+        return info
 
     def _stop_process(self, info: FfmpegProcessInfo) -> None:
         try:
@@ -262,13 +269,13 @@ class FfmpegProxyManager:
         sid = str(source_id or "").strip()
         if not sid:
             return False
-        with self._lifecycle_lock:
-            with self._lock:
-                info = self._procs.pop(sid, None)
-            if info is None:
-                return False
-            self._stop_process(info)
-            return True
+        with self._lock:
+            self._generations[sid] = self._generations.get(sid, 0) + 1
+            info = self._procs.pop(sid, None)
+        if info is None:
+            return False
+        self._stop_process(info)
+        return True
 
     def is_running(self, source_id: str) -> bool:
         sid = str(source_id or "").strip()
