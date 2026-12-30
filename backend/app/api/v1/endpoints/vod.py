@@ -79,7 +79,9 @@ class VodQualityReport(BaseModel):
 
 def _scope_vod_record_to_tenant(stmt, current_user: User):
     """Apply consistent record and device tenant ownership to VOD queries."""
-    stmt = _scope_vod_record_to_tenant(stmt, current_user)
+    if not current_user.is_superuser:
+        tenant_id = current_user.tenant_id or "default"
+        stmt = stmt.where(Record.tenant_id == tenant_id, Asset.tenant_id == tenant_id)
     return stmt
 
 
