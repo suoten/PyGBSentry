@@ -18,7 +18,8 @@ def _tenant_params(statement):
 def test_vod_scope_requires_record_and_asset_to_belong_to_current_tenant():
     statement = select(Record, Asset).join(Asset, Asset.id == Record.asset_id)
 
-    scoped = _scope_vod_record_to_tenant(statement, SimpleNamespace(is_superuser=False, tenant_id="tenant-a"))
+    user = SimpleNamespace(is_superuser=False, tenant_id="tenant-a")
+    scoped = _scope_vod_record_to_tenant(statement, user)
 
     assert _tenant_params(scoped) == {"tenant-a"}
     sql = str(scoped.compile())
@@ -29,7 +30,8 @@ def test_vod_scope_requires_record_and_asset_to_belong_to_current_tenant():
 def test_vod_scope_uses_default_tenant_when_user_tenant_is_empty():
     statement = select(Record, Asset).join(Asset, Asset.id == Record.asset_id)
 
-    scoped = _scope_vod_record_to_tenant(statement, SimpleNamespace(is_superuser=False, tenant_id=None))
+    user = SimpleNamespace(is_superuser=False, tenant_id=None)
+    scoped = _scope_vod_record_to_tenant(statement, user)
 
     assert _tenant_params(scoped) == {"default"}
 
@@ -37,6 +39,7 @@ def test_vod_scope_uses_default_tenant_when_user_tenant_is_empty():
 def test_vod_scope_does_not_restrict_superusers():
     statement = select(Record, Asset).join(Asset, Asset.id == Record.asset_id)
 
-    scoped = _scope_vod_record_to_tenant(statement, SimpleNamespace(is_superuser=True, tenant_id="tenant-a"))
+    user = SimpleNamespace(is_superuser=True, tenant_id="tenant-a")
+    scoped = _scope_vod_record_to_tenant(statement, user)
 
     assert _tenant_params(scoped) == set()
