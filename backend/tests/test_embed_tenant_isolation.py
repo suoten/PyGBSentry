@@ -68,7 +68,7 @@ async def test_superuser_embed_link_uses_channel_tenant_in_token(monkeypatch):
     monkeypatch.setattr(embed.settings, "STREAM_EMBED_MAX_TTL_HOURS", 168)
     user = SimpleNamespace(tenant_id="default", is_superuser=True, username="root")
 
-    await embed.create_embed_link(
+    response = await embed.create_embed_link(
         SimpleNamespace(channel_id="channel-1", ttl_hours=24),
         SimpleNamespace(base_url="https://example.test/"),
         db,
@@ -76,4 +76,6 @@ async def test_superuser_embed_link_uses_channel_tenant_in_token(monkeypatch):
     )
 
     assert issued["tenant_id"] == "tenant-b"
+    assert response["embed_url"].startswith("https://example.test/embed/play#token=")
+    assert "?token=" not in response["embed_url"]
     assert issued["channel_id"] == "channel-1"
