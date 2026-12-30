@@ -217,6 +217,15 @@ class LogManager:
                 await asyncio.sleep(0.1)
 
 
+def _ws_ticket_can_view_logs(payload: object) -> bool:
+    """Match the admin/owner policy used by the HTTP log endpoints."""
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("is_superuser") is True:
+        return True
+    return str(payload.get("role") or "").strip().lower() in {"admin", "owner"}
+
+
 log_manager = LogManager()
 
 # Thread-safe queue shared between sync log handler and async drainer
@@ -278,6 +287,9 @@ async def websocket_logs(websocket: WebSocket, ticket: str = ""):
     payload = await consume_ws_ticket(ticket)
     if not payload or not payload.get("sub"):
         await websocket.close(code=4001, reason="Invalid or expired ticket")
+        return
+    if not _ws_ticket_can_view_logs(payload):
+        await websocket.close(code=4003, reason="Insufficient permissions")
         return
     await log_manager.connect(websocket)
     try:
