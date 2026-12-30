@@ -243,6 +243,9 @@
               </template>
             </el-table-column>
             <el-table-column prop="public_ip" :label="t('ops.publicIp')" />
+            <el-table-column :label="t('ops.mp4StorageGroup')" min-width="160">
+              <template #default="{ row }">{{ row.mp4_storage_group || t('ops.mp4StorageGroupLegacy') }}</template>
+            </el-table-column>
             <el-table-column :label="t('ops.externalAccess')" min-width="220">
               <template #default="{ row }">
                 <span class="font-mono text-xs" :title="`${row.computed_public_host || ''}:${row.computed_public_http_port || ''}`">
@@ -727,6 +730,10 @@ v-for="d in cascadeDiagnosis.diagnostics" :key="d.key" class="p-3 rounded" :styl
         <el-form-item :label="t('common.ip')" prop="ip"><el-input v-model="mediaForm.ip" :placeholder="t('ops.nodeInternalIp')" /></el-form-item>
         <el-form-item :label="t('ops.publicIp')" prop="public_ip"><el-input v-model="mediaForm.public_ip" :placeholder="t('ops.nodePublicIp')" /></el-form-item>
         <el-form-item :label="t('ops.streamIpDomain')" prop="stream_ip"><el-input v-model="mediaForm.stream_ip" :placeholder="t('ops.streamDomain')" /></el-form-item>
+        <el-form-item :label="t('ops.mp4StorageGroup')">
+          <el-input v-model="mediaForm.mp4_storage_group" maxlength="64" show-word-limit :placeholder="t('ops.mp4StorageGroupPlaceholder')" />
+          <p class="text-xs ops-muted mt-1">{{ t('ops.mp4StorageGroupHint') }}</p>
+        </el-form-item>
 
         <el-form-item :label="t('ops.httpPortLabel')" prop="http_port"><el-input-number v-model="mediaForm.http_port" :min="1" :max="65535" /></el-form-item>
         <el-form-item :label="t('ops.httpsPort')" prop="https_port"><el-input-number v-model="mediaForm.https_port" :min="0" :max="65535" /></el-form-item>
@@ -987,6 +994,7 @@ interface MediaNodeRow {
   id: string
   ip?: string
   is_embedded?: boolean
+  mp4_storage_group?: string | null
   is_active?: boolean
 }
 
@@ -1518,7 +1526,8 @@ const openMediaDialog = (row?: Record<string, unknown>) => {
     secret: '',
     is_embedded: !!row.is_embedded
     ,
-    auto_config_enabled: !!row.auto_config_enabled
+    auto_config_enabled: !!row.auto_config_enabled,
+    mp4_storage_group: String(row.mp4_storage_group || '')
   } : {
     ip: '',
     public_ip: '',
@@ -1543,7 +1552,8 @@ const openMediaDialog = (row?: Record<string, unknown>) => {
     secret: '',
     is_embedded: false
     ,
-    auto_config_enabled: false
+    auto_config_enabled: false,
+    mp4_storage_group: ''
   }
   mediaDialogVisible.value = true
 }
