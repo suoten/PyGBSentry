@@ -8,9 +8,8 @@ import io
 from typing import List, Dict, Any
 from openpyxl import load_workbook
 
-# xlrd 1.2.0 — 解析 .xls (BIFF) 格式的唯一可用库（xlrd 2.0+ 已移除 .xls 支持，openpyxl 不支持 .xls）。
-# 风险面：仅解析用户上传的 .xls 文件，不执行宏/公式。缓解措施：接口限制 10MB 上传大小 + owner/admin 鉴权。
-# 详见 requirements.txt 中 xlrd 条目的安全注释。
+# xlrd 2.x 继续支持 .xls (BIFF)；.xlsx 由 openpyxl 解析。
+# 仅解析上传的单元格数据，不执行宏或公式；上传大小和访问权限由接口限制。
 import xlrd
 
 from app.api import deps
