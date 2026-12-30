@@ -32,7 +32,9 @@ jobs:
         run: ruff check app/ --output-format=full
 
       - name: Run ruff format check
-        run: ruff format --check app/
+        run: |
+          ruff format --diff app/services/sip_trace_store.py || true
+          ruff format --check app/
 
   type-check:
     name: Type Check (advisory)
