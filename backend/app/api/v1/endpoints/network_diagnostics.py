@@ -1200,31 +1200,55 @@ async def deployment_check(
     )
 
     # 8. 安全基线(只报状态,不泄露密钥值)
-    sec_ok = bool(_settings.SECRET_KEY)
+    secret_configured = bool(_settings.SECRET_KEY)
     docs_exposed = bool(_settings.ENABLE_OPENAPI_DOCS)
-    sec_detail_zh = f"SECRET_KEY: {'已配置' if sec_ok else '未配置'}; API 文档: {'生产环境暴露(不推荐)' if docs_exposed else '已关闭'}; CORS origins: {len(_settings.BACKEND_CORS_ORIGINS or [])} 条"
-    sec_detail_en = f"SECRET_KEY: {'set' if sec_ok else 'missing'}; API docs: {'exposed (not recommended)' if docs_exposed else 'disabled'}; CORS origins: {len(_settings.BACKEND_CORS_ORIGINS or [])}"
-    sec_hint_zh = (
-        ""
-        if sec_ok and not docs_exposed
-        else ("" if sec_ok else "SECRET_KEY 未配置会在生产环境拒绝启动。")
-        + ("ENABLE_OPENAPI_DOCS 在生产环境建议关闭,避免接口枚举。" if docs_exposed else "")
+    sip_relaxed = bool(getattr(_settings, "SIP_AUTH_RELAXED", False))
+    sip_stale_nonce = bool(getattr(_settings, "SIP_AUTH_ALLOW_STALE_NONCE", False))
+    sec_ok = secret_configured and not docs_exposed and not sip_relaxed and not sip_stale_nonce
+    sec_detail_zh = (
+        f"SECRET_KEY: {'已配置' if secret_configured else '未配置'}; "
+        f"API 文档: {'生产环境暴露(不推荐)' if docs_exposed else '已关闭'}; "
+        f"CORS origins: {len(_settings.BACKEND_CORS_ORIGINS or [])} 条; "
+        f"SIP_AUTH_RELAXED: {'开启(放宽 nc 重放检查)' if sip_relaxed else '关闭'}; "
+        f"SIP_AUTH_ALLOW_STALE_NONCE: {'开启(高危)' if sip_stale_nonce else '关闭'}"
     )
+    sec_detail_en = (
+        f"SECRET_KEY: {'set' if secret_configured else 'missing'}; "
+        f"API docs: {'exposed (not recommended)' if docs_exposed else 'disabled'}; "
+        f"CORS origins: {len(_settings.BACKEND_CORS_ORIGINS or [])}; "
+        f"SIP_AUTH_RELAXED: {'enabled (nc replay bypass)' if sip_relaxed else 'disabled'}; "
+        f"SIP_AUTH_ALLOW_STALE_NONCE: {'enabled (high risk)' if sip_stale_nonce else 'disabled'}"
+    )
+    sec_hints_zh = []
+    sec_hints_en = []
+    if not secret_configured:
+        sec_hints_zh.append("SECRET_KEY 未配置会在生产环境拒绝启动。")
+        sec_hints_en.append("SECRET_KEY missing refuses boot in production.")
+    if docs_exposed:
+        sec_hints_zh.append("ENABLE_OPENAPI_DOCS 在生产环境建议关闭,避免接口枚举。")
+        sec_hints_en.append("ENABLE_OPENAPI_DOCS is recommended off in production (endpoint enumeration).")
+    if sip_relaxed:
+        sec_hints_zh.append("SIP_AUTH_RELAXED=true 会允许 nonce-count 重放,生产环境建议关闭。")
+        sec_hints_en.append("SIP_AUTH_RELAXED=true bypasses nonce-count replay checks; disable it in production.")
+    if sip_stale_nonce:
+        sec_hints_zh.append("SIP_AUTH_ALLOW_STALE_NONCE=true 会接受过期 nonce,显著扩大重放窗口,生产环境必须关闭。")
+        sec_hints_en.append("SIP_AUTH_ALLOW_STALE_NONCE=true accepts expired nonces and expands the replay window; disable it in production.")
+    sec_hint_zh = " ".join(sec_hints_zh)
+    sec_hint_en = " ".join(sec_hints_en)
     items.append(
         _diag_item(
             "security_baseline",
-            sec_ok and not docs_exposed,
+            sec_ok,
             "安全基线",
             "Security baseline",
             sec_detail_zh,
             sec_detail_en,
             sec_hint_zh,
-            "SECRET_KEY missing refuses boot in production."
-            if not sec_ok
-            else ("ENABLE_OPENAPI_DOCS is recommended off in production (endpoint enumeration)." if docs_exposed else ""),
-            severity=("ok" if sec_ok and not docs_exposed else "warn"),
+            sec_hint_en,
+            severity=("ok" if sec_ok else "warn"),
         )
     )
+
 
     # 9. 关键后台任务启用状态(接线修复后确认各任务开关)
     task_flags = {
