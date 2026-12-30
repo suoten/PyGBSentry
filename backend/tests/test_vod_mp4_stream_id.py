@@ -20,18 +20,17 @@ def test_mp4_stream_id_is_consistent_for_lifecycle_operations():
     assert _vod_mp4_stream_id(channel_id) == _vod_mp4_stream_id(channel_id)
 
 
-def test_mp4_node_connection_uses_model_ip_and_decrypted_secret(monkeypatch):
+def test_mp4_node_connection_uses_runtime_node_fields(monkeypatch):
     from app.api.v1.endpoints import vod
 
     monkeypatch.setattr(vod.settings, "STREAM_PUBLIC_HOST", "")
     monkeypatch.setattr(vod.settings, "STREAM_PUBLIC_HTTP_PORT", 0)
     node = SimpleNamespace(
-        ip="10.0.0.12",
+        host="10.0.0.12",
         http_port=8080,
-        secret="encrypted-database-value",
-        decrypted_secret="plain-zlm-secret",
-        stream_ip="203.0.113.12",
-        public_ip="203.0.113.13",
+        secret="plain-zlm-secret",
+        public_host="203.0.113.12",
+        public_http_port=9443,
     )
 
     assert _vod_mp4_node_connection(node) == (
@@ -39,9 +38,8 @@ def test_mp4_node_connection_uses_model_ip_and_decrypted_secret(monkeypatch):
         8080,
         "plain-zlm-secret",
         "203.0.113.12",
-        8080,
+        9443,
     )
-
 
 def test_mp4_node_connection_uses_global_settings_without_database_node(monkeypatch):
     from app.api.v1.endpoints import vod
