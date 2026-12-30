@@ -25,16 +25,16 @@ def test_normalize_stream_name_fallback_and_safe_values(value, fallback, expecte
 
 def test_validate_and_merge_ssl_pem_prefers_valid_merged_pem():
     merged = (
-        "-----BEGIN PRIVATE KEY-----\\nkey\\n-----END PRIVATE KEY-----\\n"
-        "-----BEGIN CERTIFICATE-----\\ncert\\n-----END CERTIFICATE-----"
+        "-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n"
+        "-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----"
     )
-    assert validate_and_merge_ssl_pem(merged_pem=merged) == merged + "\\n"
+    assert validate_and_merge_ssl_pem(merged_pem=merged) == merged + "\n"
 
 
 def test_validate_and_merge_ssl_pem_assembles_private_key_before_certificate():
-    cert = "-----BEGIN CERTIFICATE-----\\ncert\\n-----END CERTIFICATE-----"
-    key = "-----BEGIN RSA PRIVATE KEY-----\\nkey\\n-----END RSA PRIVATE KEY-----"
-    assert validate_and_merge_ssl_pem(cert_pem=cert, key_pem=key) == key + "\\n" + cert + "\\n"
+    cert = "-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----"
+    key = "-----BEGIN RSA PRIVATE KEY-----\nkey\n-----END RSA PRIVATE KEY-----"
+    assert validate_and_merge_ssl_pem(cert_pem=cert, key_pem=key) == key + "\n" + cert + "\n"
 
 
 @pytest.mark.parametrize(
