@@ -276,8 +276,8 @@ def _dedup_merge(base: list, extra: list) -> list[dict]:
         merged.append(r)
     try:
         merged.sort(key=lambda x: str(x.get("start_time") or ""))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Failed to sort merged device recording list: {}", exc)
     return merged
 
 
