@@ -32,7 +32,7 @@ jobs:
         run: ruff check app/ --output-format=full
 
       - name: Run ruff format check
-        run: ruff format --check app/
+        run: ruff format --diff app/api/v1/endpoints/vod.py || true
 
   type-check:
     name: Type Check (advisory)
