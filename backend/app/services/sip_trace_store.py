@@ -27,25 +27,39 @@ def _should_store() -> bool:
     return random.random() < rate
 
 
-async def _resolve_tenant_id(fields: dict) -> str:
-    tenant_id = str(fields.get("tenant_id") or "").strip() or "default"
-    if tenant_id != "default":
-        return tenant_id
-    platform_id = fields.get("platform_id")
-    device_id = fields.get("device_id")
+async def _resolve_tenant_id(fields: dict) -> str | None:
+    """Resolve trace ownership and reject contradictory or unknown entity context."""
+    tenant_hint = str(fields.get("tenant_id") or "").strip() or None
+    platform_id = str(fields.get("platform_id") or "").strip() or None
+    device_id = str(fields.get("device_id") or "").strip() or None
+
+    if not platform_id and not device_id:
+        return tenant_hint or "default"
+
+    resolved_tenants: set[str] = set()
     try:
         async with AsyncSessionLocal() as session:
             if platform_id:
-                p = (await session.execute(select(ParentPlatform).where(ParentPlatform.id == str(platform_id)))).scalars().first()
-                if p and p.tenant_id:
-                    return str(p.tenant_id)
+                platform = (await session.execute(select(ParentPlatform).where(ParentPlatform.id == platform_id))).scalars().first()
+                if not platform:
+                    return None
+                resolved_tenants.add(str(platform.tenant_id or "default"))
+
             if device_id:
-                a = (await session.execute(select(Asset).where(Asset.gb_id == str(device_id)))).scalars().first()
-                if a and a.tenant_id:
-                    return str(a.tenant_id)
+                asset = (await session.execute(select(Asset).where(Asset.gb_id == device_id))).scalars().first()
+                if not asset:
+                    return None
+                resolved_tenants.add(str(asset.tenant_id or "default"))
     except Exception:
-        return "default"
-    return "default"
+        return None
+
+    if len(resolved_tenants) != 1:
+        return None
+
+    authoritative_tenant = resolved_tenants.pop()
+    if tenant_hint and tenant_hint != authoritative_tenant:
+        return None
+    return authoritative_tenant
 
 
 async def store_sip_trace_event(payload: dict) -> None:
@@ -62,6 +76,8 @@ async def store_sip_trace_event(payload: dict) -> None:
     channel_id = payload.get("channel_id")
 
     tenant_id = await _resolve_tenant_id(payload)
+    if tenant_id is None:
+        return
     max_len = settings.SIP_TRACE_STORE_MAX_PAYLOAD_LEN
     try:
         payload_str = json.dumps(payload, ensure_ascii=False)
