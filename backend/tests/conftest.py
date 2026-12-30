@@ -17,6 +17,7 @@ os.environ.setdefault("DATABASE_TYPE", "sqlite")
 os.environ.setdefault("SQLITE_CONNECT_TIMEOUT_SECONDS", "5")
 os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-testing-only-not-for-production")
+os.environ.setdefault("FIELD_ENCRYPTION_KEY", "a".repeat(64))
 
 # FIX [2026-07-19 P1-4]: 测试日志隔离——将 LOG_DIR 重定向到 per-session 临时目录，
 # 防止 pytest 运行时通过 app.main 导入触发 logger.add() 写入生产日志路径
@@ -127,3 +128,45 @@ async def auth_token(client: AsyncClient, test_user_data: dict) -> str:
 async def auth_headers(auth_token: str) -> dict:
     """Get authorization headers with a valid token."""
     return {"Authorization": f"Bearer {auth_token}"} if auth_token else {}
+
+
+
+@pytest_asyncio.fixture
+async def admin_headers() -> dict:
+    """Provide a real superuser JWT for admin-only API integration tests."""
+    from sqlalchemy import select
+
+    from app.core.security import create_access_token, get_password_hash
+    from app.db.session import AsyncSessionLocal, engine
+    from app.models.user import User
+
+    # Some isolated CI test jobs import the app without running its lifespan.
+    async with engine.begin() as connection:
+        await connection.run_sync(User.__table__.create, checkfirst=True)
+
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(select(User).where(User.username == "pytest-admin"))
+        user = result.scalars().first()
+        if user is None:
+            user = User(
+                username="pytest-admin",
+                hashed_password=get_password_hash("PyGBSentry-CI-Admin-Only!"),
+                email="pytest-admin@pygbsentry.invalid",
+                auth_domain="system",
+                tenant_id="default",
+                role="admin",
+                site_role="admin",
+                is_active=True,
+                is_superuser=True,
+            )
+            session.add(user)
+        else:
+            user.role = "admin"
+            user.site_role = "admin"
+            user.is_active = True
+            user.is_superuser = True
+        await session.commit()
+        await session.refresh(user)
+        token = create_access_token(subject=user.id)
+
+    return {"Authorization": f"Bearer {token}"}
