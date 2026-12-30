@@ -2683,18 +2683,14 @@ async def embed_play_page():
     import secrets as _secrets_embed
     from fastapi.responses import HTMLResponse
 
-    flv_url, flv_sri, flv_origin = _validated_embed_script_asset(
-        settings.STREAM_EMBED_FLV_JS_URL, settings.STREAM_EMBED_FLV_JS_INTEGRITY
-    )
-    hls_url, hls_sri, hls_origin = _validated_embed_script_asset(
-        settings.STREAM_EMBED_HLS_JS_URL, settings.STREAM_EMBED_HLS_JS_INTEGRITY
-    )
+    flv_url, flv_sri, flv_origin = _validated_embed_script_asset(settings.STREAM_EMBED_FLV_JS_URL, settings.STREAM_EMBED_FLV_JS_INTEGRITY)
+    hls_url, hls_sri, hls_origin = _validated_embed_script_asset(settings.STREAM_EMBED_HLS_JS_URL, settings.STREAM_EMBED_HLS_JS_INTEGRITY)
     try:
         frame_ancestors = _validated_embed_frame_ancestors()
     except ValueError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    nonce = _base64_embed.b64encode(_secrets_embed.token_bytes(18)).decode('ascii')
+    nonce = _base64_embed.b64encode(_secrets_embed.token_bytes(18)).decode("ascii")
     html = (
         _EMBED_PAGE_TEMPLATE.replace("__CSP_NONCE__", nonce)
         .replace("__FLV_JS_JSON__", _embed_script_json(flv_url))
@@ -2705,9 +2701,7 @@ async def embed_play_page():
     script_origins = " ".join(sorted({origin for origin in (flv_origin, hls_origin) if origin}))
     script_sources = f"'self' 'nonce-{nonce}' 'strict-dynamic' {script_origins}".strip()
     connect_sources = SecurityHeadersMiddleware._build_connect_sources()
-    media_sources = ["'self'", "blob:", "data:"] + [
-        source for source in connect_sources if source.startswith(("http://", "https://"))
-    ]
+    media_sources = ["'self'", "blob:", "data:"] + [source for source in connect_sources if source.startswith(("http://", "https://"))]
     csp = (
         "default-src 'none'; "
         f"script-src {script_sources}; "
