@@ -9,7 +9,7 @@
                        安全头中间件对该路径豁免 X-Frame-Options)。
 
 安全模型:嵌入令牌 scope=embed,与点播令牌隔离;resolve 换发的点播令牌仍是 300s
-短周期,泄漏窗口有限;令牌吊销可通过更换 SECRET_KEY 或后续引入 Redis 黑名单。
+短周期,泄漏窗口有限;新令牌可通过 embed_token_revocations 表按 JTI 持久吊销;旧版无 JTI 令牌仅能等待原有效期结束。
 """
 
 from __future__ import annotations
