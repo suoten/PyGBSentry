@@ -698,7 +698,10 @@ async def create_mp4_vod_channel(
             await asyncio.to_thread(_os.remove, abs_path)
         except FileNotFoundError:
             pass
-        raise HTTPException(status_code=500, detail="Failed to save MP4 channel metadata") from e
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to save MP4 channel metadata",
+        ) from e
     await db.refresh(row)
     return {
         "id": row.id,
