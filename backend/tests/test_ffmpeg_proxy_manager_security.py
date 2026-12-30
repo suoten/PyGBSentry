@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import io
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
 from app.core.config import settings
-from app.services import ffmpeg_proxy_manager as ffmpeg_module
+import app.services.ffmpeg_proxy_manager as ffmpeg_module
 
 
 class _FakeProcess:
