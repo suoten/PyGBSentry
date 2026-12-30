@@ -34,31 +34,67 @@ _PRIVATE_NETWORKS = [
 ]
 
 
-def _is_private_host(host: str) -> bool:
-    """检查 host 是否解析到内网保留地址，防止 SSRF。"""
+_HOSTNAME_RE = re.compile(
+    r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*\\.?$"
+)
+
+
+def _is_forbidden_ip(value: str) -> bool:
     try:
-        addr_info = socket.getaddrinfo(host, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
-    except socket.gaierror:
-        return False
-    for family, _type, _proto, _canon, sockaddr in addr_info:
-        ip_str = sockaddr[0]
-        try:
-            ip = ipaddress.ip_address(ip_str)
-        except ValueError:
-            continue
-        for net in _PRIVATE_NETWORKS:
-            if ip in net:
-                return True
-    return False
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return True
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return not address.is_global
+
+
+def _is_private_host(host: str) -> bool:
+    """Reject malformed, unresolvable, and non-public destinations."""
+    value = str(host or "").strip()
+    if not value or value.startswith("-"):
+        return True
+    try:
+        ipaddress.ip_address(value)
+        return _is_forbidden_ip(value)
+    except ValueError:
+        if not _HOSTNAME_RE.fullmatch(value):
+            return True
+    try:
+        answers = socket.getaddrinfo(value, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
+    except OSError:
+        return True
+    return not answers or any(_is_forbidden_ip(item[4][0]) for item in answers)
+
+
+async def _resolve_public_host(host: str) -> str:
+    """Resolve asynchronously and pin a public IP to prevent DNS rebinding."""
+    value = str(host or "").strip()
+    if not value or value.startswith("-"):
+        raise HTTPException(status_code=400, detail="Invalid host format")
+    try:
+        address = ipaddress.ip_address(value)
+        if _is_forbidden_ip(str(address)):
+            raise HTTPException(status_code=400, detail="Private/reserved targets are not allowed")
+        return str(address)
+    except ValueError:
+        if not _HOSTNAME_RE.fullmatch(value):
+            raise HTTPException(status_code=400, detail="Invalid host format")
+    loop = asyncio.get_running_loop()
+    try:
+        answers = await loop.getaddrinfo(value, None, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail="Target host could not be resolved") from exc
+    addresses = list(dict.fromkeys(item[4][0] for item in answers))
+    if not addresses or any(_is_forbidden_ip(item) for item in addresses):
+        raise HTTPException(status_code=400, detail="Target host resolves to a private/reserved address")
+    return addresses[0]
 
 
 def _validate_host(host: str) -> None:
-    """校验 host 参数，拒绝内网保留地址以防止 SSRF。"""
+    """Synchronous guard for legacy callers; DNS failures are rejected."""
     if _is_private_host(host):
-        raise HTTPException(
-            status_code=400,
-            detail="Target host resolves to a private/reserved address, which is not allowed",
-        )
+        raise HTTPException(status_code=400, detail="Invalid or non-public target host")
 
 
 # 缺少网络层诊断工具，仅依赖 SIP 信令层追踪无法定位网络故障
@@ -80,13 +116,12 @@ async def ping_diagnosis(
     current_user: User = Depends(deps.require_roles(["admin"])),
 ):
     """Ping a host and return statistics."""
-    # 实现网络层 Ping 诊断
-    _validate_host(host)
+    target_ip = await _resolve_public_host(host)
 
     if _IS_WINDOWS:
-        cmd = ["ping", "-n", str(count), "-w", str(timeout * 1000), host]
+        cmd = ["ping", "-n", str(count), "-w", str(timeout * 1000), target_ip]
     else:
-        cmd = ["ping", "-c", str(count), "-W", str(timeout), host]
+        cmd = ["ping", "-c", str(count), "-W", str(timeout), "--", target_ip]
 
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -96,6 +131,9 @@ async def ping_diagnosis(
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=count * timeout + 10)
     except asyncio.TimeoutError:
+        if "proc" in locals() and proc.returncode is None:
+            proc.kill()
+            await proc.wait()
         raise HTTPException(status_code=504, detail="Ping command timed out")
     except FileNotFoundError:
         raise HTTPException(status_code=500, detail="ping command not found on server")
@@ -188,13 +226,12 @@ async def traceroute_diagnosis(
     current_user: User = Depends(deps.require_roles(["admin"])),
 ):
     """Traceroute to a host."""
-    # 实现网络层 Traceroute 诊断
-    _validate_host(host)
+    target_ip = await _resolve_public_host(host)
 
     if _IS_WINDOWS:
-        cmd = ["tracert", "-h", str(max_hops), "-w", str(timeout * 1000), host]
+        cmd = ["tracert", "-h", str(max_hops), "-w", str(timeout * 1000), target_ip]
     else:
-        cmd = ["traceroute", "-m", str(max_hops), "-w", str(timeout), host]
+        cmd = ["traceroute", "-m", str(max_hops), "-w", str(timeout), "--", target_ip]
 
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -204,6 +241,9 @@ async def traceroute_diagnosis(
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=max_hops * timeout + 30)
     except asyncio.TimeoutError:
+        if "proc" in locals() and proc.returncode is None:
+            proc.kill()
+            await proc.wait()
         raise HTTPException(status_code=504, detail="Traceroute command timed out")
     except FileNotFoundError:
         # Linux 可能未安装 traceroute
@@ -278,13 +318,12 @@ async def port_probe(
     current_user: User = Depends(deps.require_roles(["admin"])),
 ):
     """Probe if a TCP port is open."""
-    # 实现端口探测，使用 asyncio.open_connection 测试 TCP 连通性
-    _validate_host(host)
+    target_ip = await _resolve_public_host(host)
 
     start = asyncio.get_running_loop().time()
     try:
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port),
+            asyncio.open_connection(target_ip, port),
             timeout=timeout,
         )
         elapsed_ms = round((asyncio.get_running_loop().time() - start) * 1000, 2)
