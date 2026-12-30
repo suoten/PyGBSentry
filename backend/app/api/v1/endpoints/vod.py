@@ -172,11 +172,7 @@ async def vod_quality_report(
     if not session:
         raise HTTPException(status_code=404, detail="Playback session not found")
 
-    stmt = (
-        select(Record, Asset)
-        .join(Asset, Asset.id == Record.asset_id)
-        .where(Record.id == session.record_id)
-    )
+    stmt = select(Record, Asset).join(Asset, Asset.id == Record.asset_id).where(Record.id == session.record_id)
     if not current_user.is_superuser:
         tenant_id = current_user.tenant_id or "default"
         stmt = stmt.where(Record.tenant_id == tenant_id, Asset.tenant_id == tenant_id)
