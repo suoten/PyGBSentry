@@ -599,18 +599,20 @@ def _vod_mp4_stream_id(channel_id: str) -> str:
 
 
 def _vod_mp4_node_connection(node):
-    """Resolve the selected ZLM node's real model fields and decrypted API secret."""
+    """Resolve connection details from the RuntimeMediaNode returned by selectors."""
     if node:
-        host = node.ip or settings.MEDIA_SERVER_HOST
+        host = node.host or settings.MEDIA_SERVER_HOST
         http_port = int(node.http_port or settings.MEDIA_SERVER_HTTP_PORT)
-        secret = node.decrypted_secret or settings.MEDIA_SERVER_SECRET or ""
-        public_host = node.stream_ip or node.public_ip or node.ip or settings.STREAM_PUBLIC_HOST or host
+        # RuntimeMediaNode.secret is already decrypted by _to_runtime().
+        secret = str(node.secret or settings.MEDIA_SERVER_SECRET or "")
+        public_host = node.public_host or settings.STREAM_PUBLIC_HOST or host
+        public_http_port = int(node.public_http_port or settings.STREAM_PUBLIC_HTTP_PORT or http_port)
     else:
         host = settings.MEDIA_SERVER_HOST
         http_port = int(settings.MEDIA_SERVER_HTTP_PORT)
         secret = settings.MEDIA_SERVER_SECRET or ""
         public_host = settings.STREAM_PUBLIC_HOST or host
-    public_http_port = int(settings.STREAM_PUBLIC_HTTP_PORT or http_port)
+        public_http_port = int(settings.STREAM_PUBLIC_HTTP_PORT or http_port)
     return host, http_port, secret, public_host, public_http_port
 
 
