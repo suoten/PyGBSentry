@@ -178,8 +178,8 @@ async def _safe_json(request: Request) -> dict | None:
         data = await request.json()
         if isinstance(data, dict):
             return data
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("ZLM webhook JSON parsing failed; trying form payload: {}", exc)
     try:
         form = await request.form()
         result: dict = {}
