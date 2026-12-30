@@ -329,7 +329,8 @@ class Settings(BaseSettings):
 
     # P1-fix [2026-07-17]: SIP 认证相关配置项必须在 Settings 类明确定义
     # 原代码通过 getattr(settings, "XXX", default) 动态获取，违反项目硬约束 #41
-    SIP_AUTH_RELAXED: bool = False  # true 时放宽 stale nonce / nc 重放检查（兼容旧设备）
+    SIP_AUTH_RELAXED: bool = False  # true 仅放宽 nc 重放检查；nonce 格式/时间/HMAC 仍严格校验
+    SIP_AUTH_ALLOW_STALE_NONCE: bool = False  # 高危兼容开关：允许过期 nonce，生产环境必须关闭
     SIP_DIGEST_NONCE_TTL_SECONDS: int = 300  # nonce 有效期（秒）
     SIP_DIGEST_FAIL_WINDOW_SECONDS: int = 300  # 认证失败滑动窗口（秒）
     SIP_DIGEST_FAIL_MAX_ATTEMPTS: int = 10  # 窗口内最大失败次数
