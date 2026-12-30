@@ -76,9 +76,7 @@ def _prune_secret_cache() -> None:
     for key in expired:
         _ZLM_SECRET_CACHE.pop(key, None)
     if len(_ZLM_SECRET_CACHE) > _ZLM_SECRET_CACHE_MAX:
-        oldest = sorted(_ZLM_SECRET_CACHE.items(), key=lambda item: item[1][1])[
-            : len(_ZLM_SECRET_CACHE) - _ZLM_SECRET_CACHE_MAX
-        ]
+        oldest = sorted(_ZLM_SECRET_CACHE.items(), key=lambda item: item[1][1])[: len(_ZLM_SECRET_CACHE) - _ZLM_SECRET_CACHE_MAX]
         for key, _ in oldest:
             _ZLM_SECRET_CACHE.pop(key, None)
 
@@ -96,17 +94,11 @@ async def _refresh_zlm_node_secret_index(session=None) -> bool:
     """Build a short-lived HMAC-to-node index without decrypting rows per webhook."""
     global _ZLM_NODE_SECRET_INDEX, _ZLM_NODE_SECRET_INDEX_UPDATED_AT
     now = time.monotonic()
-    if (
-        _ZLM_NODE_SECRET_INDEX_UPDATED_AT > 0
-        and now - _ZLM_NODE_SECRET_INDEX_UPDATED_AT < _ZLM_NODE_SECRET_INDEX_TTL
-    ):
+    if _ZLM_NODE_SECRET_INDEX_UPDATED_AT > 0 and now - _ZLM_NODE_SECRET_INDEX_UPDATED_AT < _ZLM_NODE_SECRET_INDEX_TTL:
         return True
     async with _ZLM_NODE_SECRET_INDEX_LOCK:
         now = time.monotonic()
-        if (
-            _ZLM_NODE_SECRET_INDEX_UPDATED_AT > 0
-            and now - _ZLM_NODE_SECRET_INDEX_UPDATED_AT < _ZLM_NODE_SECRET_INDEX_TTL
-        ):
+        if _ZLM_NODE_SECRET_INDEX_UPDATED_AT > 0 and now - _ZLM_NODE_SECRET_INDEX_UPDATED_AT < _ZLM_NODE_SECRET_INDEX_TTL:
             return True
         generation = _ZLM_NODE_SECRET_INDEX_GENERATION
         try:
@@ -139,11 +131,7 @@ async def _refresh_zlm_node_secret_index(session=None) -> bool:
 def _should_audit_failed_secret(client_ip: str) -> tuple[bool, int]:
     global _ZLM_FAILURE_AUDIT_GLOBAL_WINDOW_START, _ZLM_FAILURE_AUDIT_GLOBAL_COUNT
     now = time.monotonic()
-    stale = [
-        ip
-        for ip, (_, _, last_seen) in _ZLM_FAILURE_AUDIT.items()
-        if now - last_seen > _ZLM_FAILURE_AUDIT_WINDOW * 2
-    ]
+    stale = [ip for ip, (_, _, last_seen) in _ZLM_FAILURE_AUDIT.items() if now - last_seen > _ZLM_FAILURE_AUDIT_WINDOW * 2]
     for ip in stale:
         _ZLM_FAILURE_AUDIT.pop(ip, None)
     state = _ZLM_FAILURE_AUDIT.get(client_ip)
@@ -161,10 +149,7 @@ def _should_audit_failed_secret(client_ip: str) -> tuple[bool, int]:
             _ZLM_FAILURE_AUDIT[client_ip] = (window_start, count, now)
             should_write = False
     if should_write:
-        if (
-            _ZLM_FAILURE_AUDIT_GLOBAL_WINDOW_START < 0
-            or now - _ZLM_FAILURE_AUDIT_GLOBAL_WINDOW_START >= _ZLM_FAILURE_AUDIT_WINDOW
-        ):
+        if _ZLM_FAILURE_AUDIT_GLOBAL_WINDOW_START < 0 or now - _ZLM_FAILURE_AUDIT_GLOBAL_WINDOW_START >= _ZLM_FAILURE_AUDIT_WINDOW:
             _ZLM_FAILURE_AUDIT_GLOBAL_WINDOW_START = now
             _ZLM_FAILURE_AUDIT_GLOBAL_COUNT = 0
         if _ZLM_FAILURE_AUDIT_GLOBAL_COUNT >= _ZLM_FAILURE_AUDIT_GLOBAL_MAX:
@@ -172,9 +157,7 @@ def _should_audit_failed_secret(client_ip: str) -> tuple[bool, int]:
         else:
             _ZLM_FAILURE_AUDIT_GLOBAL_COUNT += 1
     if len(_ZLM_FAILURE_AUDIT) > _ZLM_FAILURE_AUDIT_MAX_KEYS:
-        oldest = sorted(_ZLM_FAILURE_AUDIT.items(), key=lambda item: item[1][2])[
-            : len(_ZLM_FAILURE_AUDIT) - _ZLM_FAILURE_AUDIT_MAX_KEYS
-        ]
+        oldest = sorted(_ZLM_FAILURE_AUDIT.items(), key=lambda item: item[1][2])[: len(_ZLM_FAILURE_AUDIT) - _ZLM_FAILURE_AUDIT_MAX_KEYS]
         for ip, _ in oldest:
             _ZLM_FAILURE_AUDIT.pop(ip, None)
     return should_write, count
@@ -194,10 +177,7 @@ async def _audit_failed_zlm_secret(request: Request) -> None:
                 action="zlm_secret_verify",
                 operator="unauthenticated",
                 result="failed",
-                summary=(
-                    f"source_ip={client_ip}; count={count}; tenant_id=default; "
-                    "source=zlm_hook; status_code=403; detail=invalid_secret"
-                ),
+                summary=(f"source_ip={client_ip}; count={count}; tenant_id=default; source=zlm_hook; status_code=403; detail=invalid_secret"),
             )
     except Exception as exc:
         logger.warning("Failed to write aggregated ZLM webhook audit: {}", exc)
