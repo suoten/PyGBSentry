@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 import re
 from urllib.parse import unquote, urlsplit
@@ -18,7 +19,7 @@ def _valid_sri(value: str) -> bool:
     expected_length = {"sha256": 32, "sha384": 48, "sha512": 64}[algorithm]
     try:
         return len(base64.b64decode(encoded, validate=True)) == expected_length
-    except (ValueError, base64.binascii.Error):
+    except (ValueError, binascii.Error):
         return False
 
 
