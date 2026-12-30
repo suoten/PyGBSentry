@@ -90,7 +90,7 @@ def validated_embed_public_base(raw_base: str) -> str:
     if (
         not base
         or any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in base)
-        or any(ch in base for ch in '<>"\\\\')
+        or any(ch in base for ch in '<>"\\')
     ):
         raise ValueError("Invalid embed public base URL")
     try:
@@ -106,8 +106,8 @@ def validated_embed_public_base(raw_base: str) -> str:
         or parsed.password
         or parsed.query
         or parsed.fragment
-        or "\\\\" in decoded_path
-        or "\\x00" in decoded_path
+        or "\\" in decoded_path
+        or "\x00" in decoded_path
         or any(part == ".." for part in decoded_path.split("/"))
     ):
         raise ValueError("Embed public base URL must be an HTTP(S) origin/path")
