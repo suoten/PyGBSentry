@@ -51,19 +51,26 @@ info "Docker 环境就绪"
 # ---------------------------------------------------------------- 1. 准备 .env
 if [ ! -f .env ]; then
   info "首次运行：生成 .env（随机密钥 + 强口令）"
-  LAN_IP=$(python -c "
-import socket
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.connect(('223.5.5.5', 53))
-print(s.getsockname()[0])
-s.close()" 2>/dev/null || echo "127.0.0.1")
-  SIP_PWD="Sip$(python -c "import secrets; print(secrets.token_urlsafe(12))" | tr -d '-_')7k"
+  command -v openssl >/dev/null 2>&1 || fail "缺少 openssl，无法安全生成随机密钥；请先安装 OpenSSL"
+  # 通过本机路由表获取出接口地址，不向公网 DNS 发送探测包。
+  LAN_IP=""
+  if command -v python3 >/dev/null 2>&1; then
+    LAN_IP=$(python3 -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('192.0.2.1', 9)); print(s.getsockname()[0]); s.close()" 2>/dev/null || true)
+  fi
+  if [ -z "$LAN_IP" ] && command -v hostname >/dev/null 2>&1; then
+    LAN_IP=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+  fi
+  if [ -z "$LAN_IP" ]; then
+    LAN_IP="127.0.0.1"
+    warn "无法自动识别局域网 IP；已暂用 127.0.0.1，请在 .env 中将 BACKEND_PUBLIC_HOST 改为本机可达地址"
+  fi
+  SIP_PWD="Sip$(openssl rand -hex 12)7k"
   cat > .env <<EOF
-POSTGRES_PASSWORD=$(python -c "import secrets; print(secrets.token_urlsafe(18))")
-REDIS_PASSWORD=$(python -c "import secrets; print(secrets.token_urlsafe(18))")
-SECRET_KEY=$(python -c "import secrets; print(secrets.token_hex(32))")
-FIELD_ENCRYPTION_KEY=$(python -c "import secrets; print(secrets.token_hex(32))")
-MEDIA_SERVER_SECRET=$(python -c "import secrets; print(secrets.token_urlsafe(24))")
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+REDIS_PASSWORD=$(openssl rand -hex 24)
+SECRET_KEY=$(openssl rand -hex 32)
+FIELD_ENCRYPTION_KEY=$(openssl rand -hex 32)
+MEDIA_SERVER_SECRET=$(openssl rand -hex 24)
 BACKEND_PUBLIC_HOST=${LAN_IP}
 SIP_DEFAULT_PASSWORD=${SIP_PWD}
 SIM_DEVICE_PASSWORD=${SIP_PWD}
