@@ -2570,69 +2570,11 @@ if __name__ == "__main__":
 # playToken 的直播地址(flv.js 优先,回退 hls.js/原生 HLS)。安全头中间件对该
 # 路径豁免 X-Frame-Options,允许第三方业务页面 iframe 嵌入。
 # ---------------------------------------------------------------------------
-def _validated_embed_script_asset(raw_url: str, raw_integrity: str) -> tuple[str, str, str]:
-    """Allow same-origin paths, or HTTPS CDN scripts protected by valid SRI."""
-    import re as _re_embed
-    from urllib.parse import unquote as _unquote_embed, urlsplit as _urlsplit_embed
-
-    url = str(raw_url or "").strip()
-    integrity = str(raw_integrity or "").strip()
-    if not url or len(url) > 2048 or any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in url) or "\\" in url:
-        return "", "", ""
-    sri_ok = bool(_re_embed.fullmatch(r"sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}", integrity))
-    try:
-        parsed = _urlsplit_embed(url)
-        _ = parsed.port
-    except ValueError:
-        return "", "", ""
-    if parsed.fragment:
-        return "", "", ""
-    if url.startswith("/") and not url.startswith("//"):
-        if parsed.scheme or parsed.netloc or not parsed.path.startswith("/"):
-            return "", "", ""
-        decoded_path = _unquote_embed(parsed.path)
-        if "\\" in decoded_path or "\x00" in decoded_path or any(part == ".." for part in decoded_path.split("/")):
-            return "", "", ""
-        if integrity and not sri_ok:
-            return "", "", ""
-        return url, integrity if sri_ok else "", ""
-    if (
-        parsed.scheme.lower() != "https"
-        or not parsed.hostname
-        or parsed.username
-        or parsed.password
-        or not sri_ok
-    ):
-        return "", "", ""
-    origin = f"https://{parsed.netloc}"
-    return url, integrity, origin
-
-
-def _validated_embed_frame_ancestors() -> str:
-    import re as _re_embed
-
-    value = str(settings.STREAM_EMBED_FRAME_ANCESTORS or "'self'").strip()
-    tokens = value.split()
-    if not tokens:
-        return "'self'"
-    if "'none'" in tokens and len(tokens) != 1:
-        raise ValueError("STREAM_EMBED_FRAME_ANCESTORS cannot combine 'none' with other sources")
-    host_source = _re_embed.compile(r"^https://(?:\*\.)?[A-Za-z0-9.-]+(?::[0-9]{1,5})?$")
-    for token in tokens:
-        if token in {"'self'", "'none'"}:
-            continue
-        if not host_source.fullmatch(token):
-            raise ValueError("STREAM_EMBED_FRAME_ANCESTORS accepts only 'self', 'none' or HTTPS origins")
-    return " ".join(tokens)
-
-
-def _embed_script_json(value: str) -> str:
-    return (
-        _json.dumps(value, ensure_ascii=True)
-        .replace("<", "\\u003c")
-        .replace(">", "\\u003e")
-        .replace("&", "\\u0026")
-    )
+from app.core.embed_security import (
+    embed_script_json as _embed_script_json,
+    validated_embed_frame_ancestors as _validated_embed_frame_ancestors,
+    validated_embed_script_asset as _validated_embed_script_asset,
+)
 
 
 _EMBED_PAGE_TEMPLATE = """<!doctype html><html><head><meta charset="utf-8">
