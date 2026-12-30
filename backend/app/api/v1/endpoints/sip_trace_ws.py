@@ -9,6 +9,14 @@ router = APIRouter()
 _ALLOWED_SIP_TRACE_ROLES = {"admin", "owner"}
 
 
+def _tenant_scoped_recent_traces(traces, tenant_id: str) -> list[dict]:
+    """Return only historical traces explicitly tagged for this tenant."""
+    if not isinstance(traces, (list, tuple)):
+        return []
+    normalized_tenant = str(tenant_id or "default").strip() or "default"
+    return [trace for trace in traces if isinstance(trace, dict) and str(trace.get("tenant_id") or "").strip() == normalized_tenant]
+
+
 class SipTraceManager:
     def __init__(self):
         self.active_connections: list[tuple[WebSocket, str]] = []
@@ -16,8 +24,9 @@ class SipTraceManager:
     async def connect(self, websocket: WebSocket, tenant_id: str):
         await websocket.accept()
         self.active_connections.append((websocket, tenant_id))
-        if plugin_manager.recent_sip_traces:
-            await websocket.send_text(json.dumps({"type": "init", "data": plugin_manager.recent_sip_traces}))
+        recent_traces = _tenant_scoped_recent_traces(plugin_manager.recent_sip_traces, tenant_id)
+        if recent_traces:
+            await websocket.send_text(json.dumps({"type": "init", "data": recent_traces}))
 
     def disconnect(self, websocket: WebSocket):
         self.active_connections = [(ws, tid) for ws, tid in self.active_connections if ws is not websocket]
