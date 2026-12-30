@@ -578,12 +578,7 @@ def _vod_mp4_abs_path(tenant_id: str, file_name: str) -> str:
     tenant = str(tenant_id or "")
     relative_name = str(file_name or "").replace("\\", "/")
     parts = relative_name.split("/")
-    if (
-        not _VOD_MP4_TENANT_RE.fullmatch(tenant)
-        or len(parts) != 2
-        or parts[0] != tenant
-        or not _VOD_MP4_FILE_RE.fullmatch(parts[1])
-    ):
+    if not _VOD_MP4_TENANT_RE.fullmatch(tenant) or len(parts) != 2 or parts[0] != tenant or not _VOD_MP4_FILE_RE.fullmatch(parts[1]):
         raise HTTPException(status_code=400, detail="invalid MP4 file path")
 
     root = _pathlib.Path(settings.VOD_MP4_DIR).expanduser().resolve()
@@ -678,9 +673,7 @@ async def create_mp4_vod_channel(
 
     from app.models.mp4_vod import Mp4VodChannel
 
-    display_name = (
-        (name or _os.path.splitext(original_name)[0]).strip()[:128] or "MP4 Channel"
-    )
+    display_name = (name or _os.path.splitext(original_name)[0]).strip()[:128] or "MP4 Channel"
     row = Mp4VodChannel(
         tenant_id=tenant_id,
         name=display_name,
