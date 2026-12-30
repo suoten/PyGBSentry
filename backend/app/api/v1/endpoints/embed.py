@@ -71,13 +71,33 @@ async def create_embed_link(
     ttl_hours = max(1, min(int(payload.ttl_hours or 24), max_hours))
     token, exp = issue_embed_token(tenant_id, str(resource.gb_id), ttl_hours, issued_by=current_user.username or "")
 
-    base = str(settings.STREAM_EMBED_PUBLIC_BASE_URL or "").strip().rstrip("/")
+    import html as _html
+    from urllib.parse import urlsplit as _urlsplit
+
+    base = str(settings.STREAM_EMBED_PUBLIC_BASE_URL or "").strip()
     if not base:
-        base = str(request.base_url).rstrip("/")
+        base = str(request.base_url).strip()
+    if any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in base) or any(ch in base for ch in '<>"\\\\'):
+        raise HTTPException(status_code=500, detail="Invalid embed public base URL")
+    try:
+        parsed_base = _urlsplit(base)
+        _ = parsed_base.port
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail="Invalid embed public base URL") from exc
+    if (
+        parsed_base.scheme.lower() not in {"http", "https"}
+        or not parsed_base.hostname
+        or parsed_base.username
+        or parsed_base.password
+        or parsed_base.query
+        or parsed_base.fragment
+    ):
+        raise HTTPException(status_code=500, detail="Embed public base URL must be an HTTP(S) origin/path")
+    base = base.rstrip("/")
     # Keep the bearer token in the URL fragment: browsers do not send it
     # to the server or include it in the Referer header.
     embed_url = f"{base}/embed/play#token={token}"
-    iframe_code = f'<iframe src="{embed_url}" width="640" height="360" frameborder="0" allowfullscreen></iframe>'
+    iframe_code = f'<iframe src="{_html.escape(embed_url, quote=True)}" width="640" height="360" frameborder="0" allowfullscreen></iframe>'
     return {
         "channel_id": str(resource.gb_id),
         "ttl_hours": ttl_hours,
