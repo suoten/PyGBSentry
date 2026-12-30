@@ -95,3 +95,23 @@ async def test_resolve_tenant_rejects_unresolved_entity_reference(monkeypatch):
 async def test_resolve_tenant_preserves_context_only_events():
     assert await sip_trace_store._resolve_tenant_id({"tenant_id": "tenant-a"}) == "tenant-a"
     assert await sip_trace_store._resolve_tenant_id({}) == "default"
+
+
+@pytest.mark.asyncio
+async def test_resolve_tenant_fails_closed_when_database_lookup_raises(monkeypatch):
+    class _BrokenSession:
+        async def __aenter__(self):
+            raise RuntimeError("database unavailable")
+
+        async def __aexit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(
+        sip_trace_store,
+        "AsyncSessionLocal",
+        lambda: _BrokenSession(),
+    )
+
+    assert await sip_trace_store._resolve_tenant_id(
+        {"device_id": "device-1"}
+    ) is None
