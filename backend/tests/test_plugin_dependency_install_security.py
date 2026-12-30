@@ -58,3 +58,42 @@ def test_plugin_dependency_index_rejects_untrusted_url_forms(monkeypatch, index_
 def test_plugin_dependency_index_accepts_operator_configured_https_url(monkeypatch):
     monkeypatch.setattr(settings, "PLUGIN_PIP_INDEX_URL", "https://packages.example.com/simple/")
     assert plugins_common._plugin_pip_index_url() == "https://packages.example.com/simple"
+
+
+@pytest.mark.asyncio
+async def test_plugin_dependency_install_uses_isolated_wheel_only_pip(monkeypatch, tmp_path):
+    captured = {}
+
+    class CompletedProcess:
+        returncode = 0
+
+        async def communicate(self):
+            return b"", b""
+
+    async def fake_create_subprocess_exec(*args, **kwargs):
+        captured["args"] = args
+        captured["env"] = kwargs["env"]
+        return CompletedProcess()
+
+    monkeypatch.setattr(plugins_common.asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+    monkeypatch.setattr(settings, "PLUGIN_PIP_INDEX_URL", "https://packages.example.com/simple")
+    monkeypatch.setenv("PIP_EXTRA_INDEX_URL", "https://attacker.invalid/simple")
+    monkeypatch.setenv("PIP_INDEX_URL", "https://attacker.invalid/simple")
+    monkeypatch.setenv("PYTHONPATH", "/tmp/attacker")
+
+    await plugins_common._pip_install_into_vendor(
+        str(tmp_path / "vendor"),
+        "requests==2.32.3",
+        timeout_seconds=10,
+    )
+
+    args = captured["args"]
+    assert "--isolated" in args
+    assert "--index-url" in args
+    assert args[args.index("--index-url") + 1] == "https://packages.example.com/simple"
+    assert "--only-binary=:all:" in args
+    assert args[-1] == "requests==2.32.3"
+    assert captured["env"]["PIP_CONFIG_FILE"] == os.devnull
+    assert "PIP_EXTRA_INDEX_URL" not in captured["env"]
+    assert "PIP_INDEX_URL" not in captured["env"]
+    assert "PYTHONPATH" not in captured["env"]
