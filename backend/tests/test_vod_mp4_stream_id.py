@@ -20,6 +20,22 @@ def test_mp4_stream_id_is_consistent_for_lifecycle_operations():
     assert _vod_mp4_stream_id(channel_id) == _vod_mp4_stream_id(channel_id)
 
 
+def test_mp4_load_file_payload_uses_documented_file_path_parameter(monkeypatch):
+    from app.api.v1.endpoints import vod
+
+    monkeypatch.setattr(vod.settings, "VOD_MP4_APP", "vod")
+    payload = vod._vod_mp4_load_file_payload("secret", "mp4_channel", "/mnt/vod/a.mp4")
+
+    assert payload == {
+        "secret": "secret",
+        "vhost": "__defaultVhost__",
+        "app": "vod",
+        "stream": "mp4_channel",
+        "file_path": "/mnt/vod/a.mp4",
+    }
+    assert "mp4_path" not in payload
+
+
 def test_mp4_node_connection_uses_runtime_node_fields(monkeypatch):
     from app.api.v1.endpoints import vod
 
