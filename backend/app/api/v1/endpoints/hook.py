@@ -48,6 +48,7 @@ _ZLM_SECRET_CACHE_TTL = 30.0
 _ZLM_SECRET_CACHE_MAX = 64
 _ZLM_NODE_SECRET_INDEX: dict[str, str] = {}
 _ZLM_NODE_SECRET_INDEX_UPDATED_AT = 0.0
+_ZLM_NODE_SECRET_INDEX_GENERATION = 0
 _ZLM_NODE_SECRET_INDEX_TTL = 30.0
 _ZLM_NODE_SECRET_INDEX_LOCK = asyncio.Lock()
 
@@ -81,10 +82,11 @@ def _prune_secret_cache() -> None:
 
 def invalidate_zlm_secret_cache() -> None:
     """Invalidate cached node-secret lookups after media-node configuration changes."""
-    global _ZLM_NODE_SECRET_INDEX_UPDATED_AT
+    global _ZLM_NODE_SECRET_INDEX_UPDATED_AT, _ZLM_NODE_SECRET_INDEX_GENERATION
     _ZLM_SECRET_CACHE.clear()
     _ZLM_NODE_SECRET_INDEX.clear()
     _ZLM_NODE_SECRET_INDEX_UPDATED_AT = 0.0
+    _ZLM_NODE_SECRET_INDEX_GENERATION += 1
 
 
 async def _refresh_zlm_node_secret_index(session=None) -> bool:
@@ -97,6 +99,7 @@ async def _refresh_zlm_node_secret_index(session=None) -> bool:
         now = time.monotonic()
         if now - _ZLM_NODE_SECRET_INDEX_UPDATED_AT < _ZLM_NODE_SECRET_INDEX_TTL:
             return True
+        generation = _ZLM_NODE_SECRET_INDEX_GENERATION
         try:
             if session is None:
                 async with AsyncSessionLocal() as db:
@@ -105,6 +108,8 @@ async def _refresh_zlm_node_secret_index(session=None) -> bool:
             else:
                 result = await session.execute(select(MediaNode))
                 nodes = list(result.scalars().all())
+            if generation != _ZLM_NODE_SECRET_INDEX_GENERATION:
+                return False
             index: dict[str, str] = {}
             for node in nodes:
                 plain_secret = str(node.decrypted_secret or "").strip()
