@@ -16,9 +16,7 @@ from app.api import deps
 import app.sip.commander as sip_commander_module
 import app.sip.invite as sip_invite_module
 from app.sip.server import sip_server
-import time
-import shlex
-import re
+import timeimport re
 
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -706,9 +704,14 @@ async def playback_pause(
                 if not _SAFE_NAME_RE.match(payload.app) or not _SAFE_NAME_RE.match(payload.stream):
                     raise HTTPException(status_code=400, detail="Invalid app or stream name: must contain only alphanumeric, hyphens, underscores")
                 dst_url = f"rtsp://{_media_host}:{_rtsp_port}/{payload.app}/{payload.stream}"
-                safe_path = shlex.quote(str(cached_record.file_path))
-                cmd = f"ffmpeg -re -ss {offset_sec} -i {safe_path} -c copy -f rtsp -rtsp_transport tcp {dst_url}"
-                ffmpeg_proxy_manager.start(payload.stream, cmd)
+                ffmpeg_proxy_manager.start_file(
+                    payload.stream,
+                    str(cached_record.file_path),
+                    dst_url,
+                    allowed_file_root=settings.VOD_MP4_DIR,
+                    expected_output_host=_media_host,
+                    seek_seconds=offset_sec,
+                )
 
                 await _stream_audit(
                     db,
