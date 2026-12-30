@@ -117,3 +117,14 @@ def test_failed_mp4_upload_closes_file_before_removing_it(tmp_path, monkeypatch)
     vod._finish_vod_mp4_upload(output, str(path), remove=True)
 
     assert removed == [str(path)]
+
+
+
+def test_failed_mp4_file_creation_does_not_remove_unowned_path(tmp_path, monkeypatch):
+    path = tmp_path / "already-exists.mp4"
+    removed = []
+
+    monkeypatch.setattr(vod._os, "remove", lambda target: removed.append(target))
+    vod._finish_vod_mp4_upload(None, str(path), remove=True)
+
+    assert removed == []
