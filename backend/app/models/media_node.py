@@ -83,3 +83,7 @@ class MediaNode(Base):
 
     is_embedded = Column(Boolean, default=False, comment="是否为内置节点")
     auto_config_enabled = Column(Boolean, default=False)
+
+    # MP4 VOD storage group: nodes in the same group must mount the backend's
+    # VOD_MP4_DIR at the same absolute path and expose the same files.
+    mp4_storage_group = Column(String(64), nullable=True, index=True)

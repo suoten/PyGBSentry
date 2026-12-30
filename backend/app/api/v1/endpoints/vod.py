@@ -18,6 +18,7 @@ from app.models.record import Record
 from app.models.resource import Resource
 from app.models.asset import Asset
 from app.models.user import User
+from app.models.media_node import MediaNode
 from app.api import deps
 from app.services.vod_source_selector import vod_source_selector
 from app.services.vod_quality_monitor import vod_quality_monitor
@@ -598,6 +599,17 @@ def _vod_mp4_stream_id(channel_id: str) -> str:
     return f"mp4_{str(channel_id)}"
 
 
+def _vod_mp4_load_file_payload(secret: str, stream_id: str, abs_path: str) -> dict[str, str]:
+    """Build the request body using ZLMediaKit's documented loadMP4File fields."""
+    return {
+        "secret": str(secret or ""),
+        "vhost": "__defaultVhost__",
+        "app": str(settings.VOD_MP4_APP),
+        "stream": str(stream_id),
+        "file_path": str(abs_path),
+    }
+
+
 def _vod_mp4_node_connection(node):
     """Resolve connection details from the RuntimeMediaNode returned by selectors."""
     if node:
@@ -858,7 +870,12 @@ async def play_mp4_vod_channel(
     current_user: User = Depends(deps.get_current_active_user),
 ):
     """启动 ZLM loadMP4File 点播并返回带一次性 playToken 的播放地址。"""
-    from app.core.media_nodes_db import get_active_media_node_id, get_db_media_node_by_id, select_best_db_node
+    from app.core.media_nodes_db import (
+        _to_runtime,
+        filter_mp4_storage_nodes,
+        get_active_media_node_id,
+        select_best_db_node,
+    )
     from app.core.play_token import issue_play_token
     from app.models.mp4_vod import Mp4VodChannel
 
@@ -870,10 +887,45 @@ async def play_mp4_vod_channel(
         raise HTTPException(status_code=404, detail="MP4 channel not found")
 
     async with AsyncSessionLocal() as node_db:
-        active_id = await get_active_media_node_id(node_db)
-        node = await get_db_media_node_by_id(node_db, active_id) if active_id else None
-        if not node:
-            node = await select_best_db_node(node_db)
+        configured_nodes = (await node_db.execute(select(MediaNode))).scalars().all()
+        storage_group = str(settings.VOD_MP4_STORAGE_GROUP or "").strip()
+
+        if not configured_nodes:
+            # Preserve the historical global MEDIA_SERVER_* fallback only when no
+            # database-managed nodes exist and no storage group was requested.
+            if storage_group:
+                raise HTTPException(
+                    status_code=503,
+                    detail="No media nodes are configured for the MP4 storage group",
+                )
+            node = None
+        else:
+            eligible_nodes = filter_mp4_storage_nodes(configured_nodes, storage_group)
+            if not eligible_nodes:
+                raise HTTPException(
+                    status_code=503,
+                    detail=(
+                        "No media node is assigned to the backend MP4 storage group; configure VOD_MP4_STORAGE_GROUP and matching node storage groups"
+                        if storage_group
+                        else "MP4 playback on multiple media nodes requires an explicit shared storage group"
+                    ),
+                )
+
+            eligible_ids = [str(item.id) for item in eligible_nodes]
+            active_id = await get_active_media_node_id(node_db)
+            active_node = next(
+                (item for item in eligible_nodes if str(item.id) == str(active_id)),
+                None,
+            )
+            if active_node is not None:
+                node = _to_runtime(active_node)
+            else:
+                node = await select_best_db_node(node_db, candidate_node_ids=eligible_ids)
+            if node is None:
+                raise HTTPException(
+                    status_code=503,
+                    detail="No healthy media node is available in the MP4 storage group",
+                )
     _node_id = str(node.id) if node else None
     host, http_port, secret, public_host, public_http_port = _vod_mp4_node_connection(node)
     if not host or http_port <= 0:
@@ -890,13 +942,7 @@ async def play_mp4_vod_channel(
         client = await _get_zlm_client()
         resp = await client.post(
             f"http://{host}:{http_port}/index/api/loadMP4File",
-            data={
-                "secret": secret,
-                "vhost": "__defaultVhost__",
-                "app": settings.VOD_MP4_APP,
-                "stream": stream_id,
-                "mp4_path": abs_path,
-            },
+            data=_vod_mp4_load_file_payload(secret, stream_id, abs_path),
             timeout=5.0,
         )
         body = resp.json()

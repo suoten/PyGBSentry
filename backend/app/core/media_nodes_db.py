@@ -53,6 +53,7 @@ class RuntimeMediaNode:
     # 维护）。get_cluster_status 直接访问 node.is_online，原 dataclass 无此字段 →
     # 表中有节点时必抛 AttributeError → /media/cluster-status 500（测试发现）。
     is_online: bool = False
+    mp4_storage_group: str | None = None
 
 
 def _to_runtime(node: MediaNode) -> RuntimeMediaNode:
@@ -90,6 +91,7 @@ def _to_runtime(node: MediaNode) -> RuntimeMediaNode:
         rtp_port_range_end=int(getattr(node, "rtp_port_range_end", 0) or 0),
         record_mgr_port=int(getattr(node, "record_mgr_port", 0) or 0),
         is_online=bool(getattr(node, "is_online", False)),
+        mp4_storage_group=(str(getattr(node, "mp4_storage_group", None) or "").strip() or None),
     )
 
 
@@ -341,6 +343,20 @@ async def get_db_media_node_by_id(db: AsyncSession, node_id: str | None) -> Runt
     return _to_runtime(node) if node else None
 
 
+def filter_mp4_storage_nodes(nodes: list[Any], storage_group: str | None) -> list[Any]:
+    """Return only nodes explicitly assigned to the backend MP4 storage group.
+
+    With no configured group, retain compatibility only for a single ungrouped
+    database node. Multiple legacy nodes are ambiguous and must fail closed.
+    """
+    group = str(storage_group or "").strip()
+    if group:
+        return [n for n in nodes if str(getattr(n, "mp4_storage_group", None) or "").strip() == group]
+    if len(nodes) == 1 and not str(getattr(nodes[0], "mp4_storage_group", None) or "").strip():
+        return list(nodes)
+    return []
+
+
 async def get_all_media_from_nodes(nodes: list[RuntimeMediaNode]) -> list[dict[str, Any]]:
     """聚合指定节点列表的 getMediaList，返回带 node_id 的列表。"""
     out: list[dict[str, Any]] = []
@@ -506,12 +522,19 @@ async def _async_get_stream_count(node: RuntimeMediaNode) -> tuple[RuntimeMediaN
         return node, 999999, False, 0.0, 0.0, 0.0
 
 
-async def select_best_db_node(db: AsyncSession, exclude_node_ids: list[str] = None) -> RuntimeMediaNode | None:
+async def select_best_db_node(
+    db: AsyncSession,
+    exclude_node_ids: list[str] = None,
+    candidate_node_ids: list[str] | None = None,
+) -> RuntimeMediaNode | None:
     """
     异步并发对所有 ZLM 节点进行健康检查与负载获取，采用 Least Connections (最小连接数) 算法选择最优节点。
     支持 Failover (故障转移)，自动剔除宕机节点。
     """
+    allowed_ids = {str(node_id) for node_id in candidate_node_ids} if candidate_node_ids is not None else None
     nodes = await list_db_media_nodes(db)
+    if allowed_ids is not None:
+        nodes = [n for n in nodes if str(n.id) in allowed_ids]
     if not nodes:
         return None
 
@@ -519,7 +542,9 @@ async def select_best_db_node(db: AsyncSession, exclude_node_ids: list[str] = No
         result = await db.execute(select(MediaNode).where(MediaNode.is_embedded.is_(False) | MediaNode.is_embedded.is_(None)))
         db_nodes = result.scalars().all()
         if db_nodes:
-            nodes = [_to_runtime(n) for n in db_nodes]
+            filtered_db_nodes = [n for n in db_nodes if allowed_ids is None or str(n.id) in allowed_ids]
+            if filtered_db_nodes:
+                nodes = [_to_runtime(n) for n in filtered_db_nodes]
     except Exception as e:
         logger.warning(f"select_best_db_node: failed to query non-embedded nodes: {e}")
 
@@ -550,6 +575,8 @@ async def select_best_db_node(db: AsyncSession, exclude_node_ids: list[str] = No
     if not alive_nodes:
         # 外置节点全部不可达时，回退到包含内置节点的完整列表重试
         all_nodes = await list_db_media_nodes(db)
+        if allowed_ids is not None:
+            all_nodes = [n for n in all_nodes if str(n.id) in allowed_ids]
         if all_nodes:
             fallback_tasks = [_async_get_stream_count(n) for n in all_nodes]
             # FIX [2026-07-17 P1-E2]: 启用 return_exceptions=True

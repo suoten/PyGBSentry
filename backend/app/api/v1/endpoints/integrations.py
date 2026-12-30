@@ -84,6 +84,7 @@ class MediaNodePayload(BaseModel):
     secret: str
     is_embedded: bool = False
     auto_config_enabled: bool = False
+    mp4_storage_group: str | None = Field(default=None, max_length=64)
 
 
 class ZlmSslCertificatePayload(BaseModel):
@@ -588,6 +589,7 @@ async def list_media_nodes(
                 "last_probe_error": getattr(node, "last_probe_error", None),
                 "is_embedded": node.is_embedded,
                 "auto_config_enabled": getattr(node, "auto_config_enabled", False),
+                "mp4_storage_group": getattr(node, "mp4_storage_group", None),
                 "zlm_ssl_configured": bool((getattr(node, "zlm_ssl_merged_pem", None) or "").strip()),
             }
         )
@@ -887,6 +889,7 @@ async def create_media_node(
         protocol_mp4_max_second=int(payload.protocol_mp4_max_second or 0),
         is_embedded=payload.is_embedded,
         auto_config_enabled=bool(payload.auto_config_enabled),
+        mp4_storage_group=(str(payload.mp4_storage_group or "").strip() or None),
     )
     # FIX: [2026-07-16 P0] 原直接赋值明文到密文列 secret，绕过加密 setter，
     # 导致数据库存储明文而非 AES-256-GCM 密文，违反等保 2.0 要求。
@@ -958,6 +961,7 @@ async def update_media_node(
     node.decrypted_secret = payload.secret.strip()
     node.is_embedded = payload.is_embedded
     node.auto_config_enabled = bool(payload.auto_config_enabled)
+    node.mp4_storage_group = str(payload.mp4_storage_group or "").strip() or None
     await db.commit()
     _invalidate_zlm_secret_cache()
     await safe_auth_audit(

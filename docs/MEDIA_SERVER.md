@@ -49,8 +49,23 @@ MP4 虚拟通道上传文件由后端写入 `VOD_MP4_DIR`（默认相对路径�
 2. 将同一个共享文件系统（例如 NFS）挂载到所有后端实例和所有可被选择的
    ZLM 节点，且挂载路径必须完全一致。
 3. 后端运行用户对目录具有写权限；ZLM 运行用户对文件具有读权限。
-4. 在每个 ZLM 节点上验证该路径下的测试文件确实存在且可读，再启用该节点参与
+4. 在运维中心编辑每个媒体节点，将“MP4 存储组”设置为同一个组名；后端环境变量
+   `VOD_MP4_STORAGE_GROUP` 必须设置为该组名。例如后端配置
+   `VOD_MP4_STORAGE_GROUP=shared-nfs-prod`，所有共享此文件系统的节点填写
+   `shared-nfs-prod`。
+5. 在每个 ZLM 节点上手动验证该路径下的测试文件确实存在且可读，再启用该节点参与
    MP4 点播调度。
+
+存储组是运维配置声明，不是自动探测结果。调度器只会选择与后端
+`VOD_MP4_STORAGE_GROUP` 完全匹配的节点；活动节点不属于该组时会被忽略，
+负载均衡与故障回退也不会越过组边界。没有匹配节点时播放会返回 503。
+当前没有实现独立的 ZLM 文件可见性探测接口；实际文件读取仍由播放时的
+`loadMP4File` 调用验证，因此“同组”必须建立在真实共享挂载和人工验收之上。
+
+兼容规则：未设置 `VOD_MP4_STORAGE_GROUP` 时，只允许恰好一个数据库媒体节点且该节点
+也未设置存储组的旧式单节点部署继续使用。多个未分组节点不会被自动视为共享存储。
+如果数据库中没有媒体节点，且未配置存储组，仍保留旧的全局 `MEDIA_SERVER_*`
+单节点配置回退。
 
 Docker/HA 特别注意：
 
@@ -82,6 +97,7 @@ Docker/HA 特别注意：
 | `STREAM_PUBLIC_HOST` | 对外播放地址（公网 IP 或域名） | `203.0.113.10` |
 | `STREAM_PUBLIC_HTTP_PORT` | 对外 HTTP 播放端口 | `8083` |
 | `MEDIA_SERVER_HOOK_BASE_URL` | Hook 回调基地址（ZLM 主动访问后端） | `http://192.168.1.10:8000` |
+| `VOD_MP4_STORAGE_GROUP` | 后端 MP4 目录所属存储组；须与可调度媒体节点配置一致 | `shared-nfs-prod` |
 
 > **注意**：`MEDIA_SERVER_HOOK_BASE_URL` 必须是 ZLM 能直接访问到后端的地址，而不是浏览器侧的公网地址。
 
@@ -218,6 +234,33 @@ Docker/HA 特别注意：
 - ZLM is deployed as an independent node (single node or multi-node cluster).
 - Suitable for high concurrency, cross-network-segment, or dedicated streaming network scenarios.
 
+### 2.3 MP4 VOD Shared Storage and Node Groups
+
+The backend writes uploaded MP4 files to `VOD_MP4_DIR` (default: `data/vod-channels`;
+`/app/data/vod-channels` in the current Docker image). The selected ZLM node receives
+the absolute path through `loadMP4File`; the backend does not copy the file to that node.
+
+All eligible ZLM nodes must read the same file contents through the same absolute path.
+Mount the same shared filesystem on every backend instance and every eligible ZLM node,
+and verify permissions for the backend writer and ZLM reader.
+
+Configure the backend environment variable `VOD_MP4_STORAGE_GROUP`, then assign the
+same value in the Operations page's **MP4 Storage Group** field for every eligible
+media node. For example, use `shared-nfs-prod` in both places. The active-node choice,
+load-balancing selection, and fallback selection are all restricted to matching nodes;
+a node outside the configured group is never used for this MP4 playback request.
+
+The group is an operator-declared storage boundary, not an automatic filesystem probe.
+No separate ZLM file-visibility probe is implemented; actual readability is confirmed
+by the playback-time `loadMP4File` request. Validate the shared mount on every node
+before assigning it to the group.
+
+For backward compatibility, an empty `VOD_MP4_STORAGE_GROUP` permits only one
+database-managed media node with no group configured. Multiple ungrouped nodes are
+ambiguous and are rejected rather than assumed to share storage. If no database-managed
+nodes exist, the legacy global `MEDIA_SERVER_*` single-node fallback remains available
+only while the storage-group setting is empty.
+
 ---
 
 ## 3. Key Configuration Items
@@ -236,6 +279,7 @@ The following environment variables (or configuration file entries) directly det
 | `STREAM_PUBLIC_HOST` | Public playback address (public IP or domain) | `203.0.113.10` |
 | `STREAM_PUBLIC_HTTP_PORT` | Public HTTP playback port | `8083` |
 | `MEDIA_SERVER_HOOK_BASE_URL` | Hook callback base URL (ZLM actively calls the backend) | `http://192.168.1.10:8000` |
+| `VOD_MP4_STORAGE_GROUP` | Backend MP4 directory storage group; must match eligible media nodes | `shared-nfs-prod` |
 
 > **Note**: `MEDIA_SERVER_HOOK_BASE_URL` must be an address that ZLM can reach directly; it is **not** the browser-side public address.
 
