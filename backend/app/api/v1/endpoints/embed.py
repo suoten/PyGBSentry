@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
 from app.core.config import settings
+from app.core.embed_security import validated_embed_public_base
 from app.core.play_token import issue_embed_token, issue_play_token, verify_embed_token
 from app.db.session import get_db
 from app.models.asset import Asset
@@ -92,28 +93,11 @@ async def create_embed_link(
     token, exp = issue_embed_token(tenant_id, str(resource.gb_id), ttl_hours, issued_by=current_user.username or "")
 
     import html as _html
-    from urllib.parse import urlsplit as _urlsplit
 
-    base = str(settings.STREAM_EMBED_PUBLIC_BASE_URL or "").strip()
-    if not base:
-        base = str(request.base_url).strip()
-    if any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in base) or any(ch in base for ch in '<>"\\'):
-        raise HTTPException(status_code=500, detail="Invalid embed public base URL")
     try:
-        parsed_base = _urlsplit(base)
-        _ = parsed_base.port
+        base = validated_embed_public_base(settings.STREAM_EMBED_PUBLIC_BASE_URL or str(request.base_url))
     except ValueError as exc:
-        raise HTTPException(status_code=500, detail="Invalid embed public base URL") from exc
-    if (
-        parsed_base.scheme.lower() not in {"http", "https"}
-        or not parsed_base.hostname
-        or parsed_base.username
-        or parsed_base.password
-        or parsed_base.query
-        or parsed_base.fragment
-    ):
-        raise HTTPException(status_code=500, detail="Embed public base URL must be an HTTP(S) origin/path")
-    base = base.rstrip("/")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
     # Keep the bearer token in the URL fragment: browsers do not send it
     # to the server or include it in the Referer header.
     embed_url = f"{base}/embed/play#token={token}"
