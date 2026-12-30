@@ -31,9 +31,6 @@ jobs:
         # FIX: ruff>=0.15 移除了 table 输出格式（ubuntu 容器实测），改用 full
         run: ruff check app/ --output-format=full
 
-      - name: Temporary show Ruff format diff
-        run: ruff format --diff app/core/media_nodes_db.py || true
-
       - name: Run ruff format check
         run: ruff format --check app/
 
