@@ -101,9 +101,11 @@ async def _refresh_zlm_node_secret_index(session=None) -> bool:
         return True
     async with _ZLM_NODE_SECRET_INDEX_LOCK:
         now = time.monotonic()
-        if now - _ZLM_NODE_SECRET_INDEX_UPDATED_AT < _ZLM_NODE_SECRET_INDEX_TTL:
+        if (
+            _ZLM_NODE_SECRET_INDEX_UPDATED_AT > 0
+            and now - _ZLM_NODE_SECRET_INDEX_UPDATED_AT < _ZLM_NODE_SECRET_INDEX_TTL
+        ):
             return True
-        generation = _ZLM_NODE_SECRET_INDEX_GENERATION
         generation = _ZLM_NODE_SECRET_INDEX_GENERATION
         try:
             if session is None:
