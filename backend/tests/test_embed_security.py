@@ -37,7 +37,7 @@ def test_embed_script_allows_https_cdn_only_with_valid_sri():
         ("https://cdn.example.com/player.js", ""),
         ("https://cdn.example.com/player.js", "sha384-invalid"),
         ("/js/%2e%2e/private.js", ""),
-        ("/js/..\\private.js", ""),
+        (r"/js/..\\private.js", ""),
     ],
 )
 def test_embed_script_rejects_unsafe_urls_or_missing_integrity(url, integrity):
