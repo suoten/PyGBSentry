@@ -42,90 +42,120 @@ def _track_none_reader_task(task: asyncio.Task) -> None:
     task.add_done_callback(_PENDING_NONE_READER_TASKS.discard)
 
 
-# Webhook secret 验证结果内存缓存（减少高频 hook 回调对 DB 的压力）
-# P-SEC: 缓存 key 使用 HMAC 哈希而非 secret 原文，防止内存 dump 泄露密钥
+# Webhook secret validation caches use monotonic time and keyed digests only.
 _ZLM_SECRET_CACHE: dict[str, tuple[bool, float]] = {}
 _ZLM_SECRET_CACHE_TTL = 30.0
 _ZLM_SECRET_CACHE_MAX = 64
+_ZLM_NODE_SECRET_INDEX: dict[str, str] = {}
+_ZLM_NODE_SECRET_INDEX_UPDATED_AT = 0.0
+_ZLM_NODE_SECRET_INDEX_TTL = 30.0
+_ZLM_NODE_SECRET_INDEX_LOCK = asyncio.Lock()
+
+# Aggregate unauthenticated failures by peer IP: at most one audit write per
+# IP/window, with the number of suppressed attempts included in the next row.
+_ZLM_FAILURE_AUDIT_WINDOW = 60.0
+_ZLM_FAILURE_AUDIT_MAX_KEYS = 1024
+_ZLM_FAILURE_AUDIT: dict[str, tuple[float, int, float]] = {}
 
 
 def _hash_secret(secret: str) -> str:
-    """将 secret 原文转为 HMAC-SHA256 哈希值作为缓存 key，避免明文存储。"""
-    return hmac.new(
-        (settings.SECRET_KEY or "fallback-key").encode("utf-8"),
-        secret.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
+    """Return a keyed digest; never fall back to a known static HMAC key."""
+    key = str(settings.SECRET_KEY or "").strip()
+    if not key:
+        raise RuntimeError("SECRET_KEY must be configured for webhook secret hashing")
+    return hmac.new(key.encode("utf-8"), secret.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def _prune_secret_cache() -> None:
-    now = time.time()
-    expired = [k for k, (_, ts) in _ZLM_SECRET_CACHE.items() if (now - ts) > _ZLM_SECRET_CACHE_TTL]
-    for k in expired:
-        _ZLM_SECRET_CACHE.pop(k, None)
+    now = time.monotonic()
+    expired = [key for key, (_, timestamp) in _ZLM_SECRET_CACHE.items() if now - timestamp > _ZLM_SECRET_CACHE_TTL]
+    for key in expired:
+        _ZLM_SECRET_CACHE.pop(key, None)
     if len(_ZLM_SECRET_CACHE) > _ZLM_SECRET_CACHE_MAX:
-        oldest = sorted(_ZLM_SECRET_CACHE.items(), key=lambda kv: kv[1][1])[: len(_ZLM_SECRET_CACHE) - _ZLM_SECRET_CACHE_MAX]
-        for k, _ in oldest:
-            _ZLM_SECRET_CACHE.pop(k, None)
+        oldest = sorted(_ZLM_SECRET_CACHE.items(), key=lambda item: item[1][1])[
+            : len(_ZLM_SECRET_CACHE) - _ZLM_SECRET_CACHE_MAX
+        ]
+        for key, _ in oldest:
+            _ZLM_SECRET_CACHE.pop(key, None)
 
 
-async def verify_zlm_secret(request: Request, secret: str | None = None) -> bool:
-    """校验 ZLM hook 回调密钥。
+def invalidate_zlm_secret_cache() -> None:
+    """Invalidate cached node-secret lookups after media-node configuration changes."""
+    global _ZLM_NODE_SECRET_INDEX_UPDATED_AT
+    _ZLM_SECRET_CACHE.clear()
+    _ZLM_NODE_SECRET_INDEX.clear()
+    _ZLM_NODE_SECRET_INDEX_UPDATED_AT = 0.0
 
-    FIX [2026-09-01 P0]: ZLM 把 secret 放在 POST 表单体中，原依赖只从
-    query string 取参，导致所有 hook 回调 403、on_publish 拒绝推流
-    （ZLM 日志表现为「禁止RTP推流:[bad http status code]:403」）。
-    现优先读 query，缺省时回落到表单体。
-    """
-    if not secret:
+
+async def _refresh_zlm_node_secret_index(session=None) -> bool:
+    """Build a short-lived HMAC -> node-id index instead of decrypting every row per hook."""
+    global _ZLM_NODE_SECRET_INDEX, _ZLM_NODE_SECRET_INDEX_UPDATED_AT
+    now = time.monotonic()
+    if now - _ZLM_NODE_SECRET_INDEX_UPDATED_AT < _ZLM_NODE_SECRET_INDEX_TTL:
+        return True
+    async with _ZLM_NODE_SECRET_INDEX_LOCK:
+        now = time.monotonic()
+        if now - _ZLM_NODE_SECRET_INDEX_UPDATED_AT < _ZLM_NODE_SECRET_INDEX_TTL:
+            return True
         try:
-            form = await request.form()
-            secret = str(form.get("secret") or "").strip() or None
-        except Exception:
-            secret = None
-    if not secret:
-        raise HTTPException(status_code=403, detail="ZLM secret invalid")
-    global_secret = str(settings.MEDIA_SERVER_SECRET or "")
-    if global_secret and hmac.compare_digest(str(secret), global_secret):
-        return True
-    # 2) 内存缓存命中
-    now = time.time()
-    _secret_hash = _hash_secret(secret)
-    cached = _ZLM_SECRET_CACHE.get(_secret_hash)
-    if cached:
-        ok, ts = cached
-        if (now - ts) < _ZLM_SECRET_CACHE_TTL:
-            if ok:
-                return True
-            raise HTTPException(status_code=403, detail="ZLM secret invalid")
-    # 3) 查环境变量节点
-    candidates: set[str] = set()
-    try:
-        for n in get_media_nodes():
-            s = (n.get("secret") or "").strip()
-            if s:
-                candidates.add(s)
-    except Exception as e:
-        logger.warning(f"Hook callback operation failed: {e}")  # i18n
-    if any(hmac.compare_digest(secret, c) for c in candidates):
-        _ZLM_SECRET_CACHE[_secret_hash] = (True, now)
-        return True
-    try:
-        # P0-02: secret 列已加密存储，需解密后再比较明文
-        async with AsyncSessionLocal() as session:
-            result = await session.execute(select(MediaNode))
-            for _node in result.scalars():
-                _s = _node.decrypted_secret
-                if _s:
-                    candidates.add(str(_s).strip())
-    except Exception as e:
-        logger.warning(f"Hook callback operation failed: {e}")  # i18n
-    if any(hmac.compare_digest(secret, c) for c in candidates):
-        _ZLM_SECRET_CACHE[_secret_hash] = (True, now)
-        return True
-    _ZLM_SECRET_CACHE[_secret_hash] = (False, now)
-    _prune_secret_cache()
-    logger.warning("ZLM Webhook authentication failed: invalid secret")
+            if session is None:
+                async with AsyncSessionLocal() as db:
+                    result = await db.execute(select(MediaNode))
+                    nodes = list(result.scalars().all())
+            else:
+                result = await session.execute(select(MediaNode))
+                nodes = list(result.scalars().all())
+            index: dict[str, str] = {}
+            for node in nodes:
+                plain_secret = str(node.decrypted_secret or "").strip()
+                if plain_secret:
+                    index[_hash_secret(plain_secret)] = str(node.id)
+            _ZLM_NODE_SECRET_INDEX = index
+            _ZLM_NODE_SECRET_INDEX_UPDATED_AT = time.monotonic()
+            return True
+        except Exception as exc:
+            logger.warning("Failed to refresh ZLM node secret index: {}", exc)
+            return False
+
+
+def _should_audit_failed_secret(client_ip: str) -> tuple[bool, int]:
+    now = time.monotonic()
+    stale = [
+        ip
+        for ip, (_, _, last_seen) in _ZLM_FAILURE_AUDIT.items()
+        if now - last_seen > _ZLM_FAILURE_AUDIT_WINDOW * 2
+    ]
+    for ip in stale:
+        _ZLM_FAILURE_AUDIT.pop(ip, None)
+    state = _ZLM_FAILURE_AUDIT.get(client_ip)
+    if state is None:
+        _ZLM_FAILURE_AUDIT[client_ip] = (now, 1, now)
+        should_write, count = True, 1
+    else:
+        window_start, previous_count, _ = state
+        if now - window_start >= _ZLM_FAILURE_AUDIT_WINDOW:
+            count = previous_count + 1
+            _ZLM_FAILURE_AUDIT[client_ip] = (now, 1, now)
+            should_write = True
+        else:
+            count = previous_count + 1
+            _ZLM_FAILURE_AUDIT[client_ip] = (window_start, count, now)
+            should_write = False
+    if len(_ZLM_FAILURE_AUDIT) > _ZLM_FAILURE_AUDIT_MAX_KEYS:
+        oldest = sorted(_ZLM_FAILURE_AUDIT.items(), key=lambda item: item[1][2])[
+            : len(_ZLM_FAILURE_AUDIT) - _ZLM_FAILURE_AUDIT_MAX_KEYS
+        ]
+        for ip, _ in oldest:
+            _ZLM_FAILURE_AUDIT.pop(ip, None)
+    return should_write, count
+
+
+async def _audit_failed_zlm_secret(request: Request) -> None:
+    client_ip = request.client.host if request.client else "unknown"
+    should_write, count = _should_audit_failed_secret(client_ip)
+    if not should_write:
+        return
+    logger.warning("ZLM webhook authentication failures aggregated: source_ip={} count={}", client_ip, count)
     try:
         async with AsyncSessionLocal() as db:
             await audit_center_service.log(
@@ -134,10 +164,65 @@ async def verify_zlm_secret(request: Request, secret: str | None = None) -> bool
                 action="zlm_secret_verify",
                 operator="unauthenticated",
                 result="failed",
-                summary=("tenant_id=default; source=zlm_hook; status_code=403; detail=invalid_secret; hint=webhook_secret_mismatch"),
+                summary=(
+                    f"source_ip={client_ip}; count={count}; tenant_id=default; "
+                    "source=zlm_hook; status_code=403; detail=invalid_secret"
+                ),
             )
-    except Exception as e:
-        logger.warning(f"Hook callback operation failed: {e}")  # i18n
+    except Exception as exc:
+        logger.warning("Failed to write aggregated ZLM webhook audit: {}", exc)
+
+
+async def verify_zlm_secret(request: Request, secret: str | None = None) -> bool:
+    """Verify ZLM callback secrets from query, form, or JSON payloads."""
+    _prune_secret_cache()
+    if not secret:
+        secret = request.query_params.get("secret")
+    if not secret:
+        payload = await _safe_json(request)
+        secret = str((payload or {}).get("secret") or "").strip() or None
+    secret = str(secret or "").strip()
+    if not secret:
+        raise HTTPException(status_code=403, detail="ZLM secret invalid")
+
+    global_secret = str(settings.MEDIA_SERVER_SECRET or "").strip()
+    if global_secret and hmac.compare_digest(secret, global_secret):
+        return True
+
+    try:
+        secret_hash = _hash_secret(secret)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Webhook secret verification is not configured") from exc
+
+    cached = _ZLM_SECRET_CACHE.get(secret_hash)
+    if cached:
+        ok, _ = cached
+        if ok:
+            return True
+        await _audit_failed_zlm_secret(request)
+        raise HTTPException(status_code=403, detail="ZLM secret invalid")
+
+    candidates: set[str] = set()
+    try:
+        for node in get_media_nodes():
+            value = str(node.get("secret") or "").strip()
+            if value:
+                candidates.add(value)
+    except Exception as exc:
+        logger.warning("Failed to read configured media-node secrets: {}", exc)
+
+    if any(hmac.compare_digest(secret, candidate) for candidate in candidates):
+        _ZLM_SECRET_CACHE[secret_hash] = (True, time.monotonic())
+        return True
+
+    if not await _refresh_zlm_node_secret_index():
+        raise HTTPException(status_code=503, detail="Webhook secret verification is temporarily unavailable")
+    if secret_hash in _ZLM_NODE_SECRET_INDEX:
+        _ZLM_SECRET_CACHE[secret_hash] = (True, time.monotonic())
+        return True
+
+    _ZLM_SECRET_CACHE[secret_hash] = (False, time.monotonic())
+    await _audit_failed_zlm_secret(request)
     raise HTTPException(status_code=403, detail="ZLM secret invalid")
 
 
@@ -194,20 +279,21 @@ async def _safe_json(request: Request) -> dict | None:
 
 
 async def _find_media_node_by_secret(session, secret: str | None) -> MediaNode | None:
-    """根据 ZLM 回调传入的明文 secret 查找对应媒体节点。
-
-    P0-02: secret 列已加密存储，无法用 SQL ``WHERE secret = ?`` 匹配。
-    改为拉取全部节点（通常仅 1-5 条），在 Python 中逐条解密比较。
-    若未命中且 secret 等于全局 ``MEDIA_SERVER_SECRET``，回退到内置节点。
-    """
-    if not secret:
+    """Resolve a node by the short-lived keyed secret index, then fetch by primary key."""
+    value = str(secret or "").strip()
+    if not value:
         return None
-    result = await session.execute(select(MediaNode))
-    for node in result.scalars():
-        if node.decrypted_secret == secret:
+    if not await _refresh_zlm_node_secret_index(session):
+        return None
+    try:
+        node_id = _ZLM_NODE_SECRET_INDEX.get(_hash_secret(value))
+    except RuntimeError:
+        return None
+    if node_id:
+        node = await session.get(MediaNode, node_id)
+        if node is not None:
             return node
-    # 回退：ZLM 发送的是全局密钥但 DB 节点 secret 可能不同
-    if secret == settings.MEDIA_SERVER_SECRET:
+    if value and hmac.compare_digest(value, str(settings.MEDIA_SERVER_SECRET or "")):
         embedded = await session.execute(select(MediaNode).where(MediaNode.is_embedded.is_(True)).limit(1))
         return embedded.scalars().first()
     return None
