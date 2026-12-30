@@ -86,3 +86,11 @@ def test_mp4_upload_file_rejects_symlink_target(tmp_path):
 
     with pytest.raises(OSError):
         vod._open_vod_mp4_file(str(link))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory permission semantics required")
+def test_mp4_tenant_directory_is_restricted_to_owner(tmp_path):
+    directory = tmp_path / "tenant_01"
+    directory.mkdir(mode=0o755)
+    vod._prepare_vod_mp4_tenant_dir(str(directory))
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
