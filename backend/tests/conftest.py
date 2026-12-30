@@ -17,7 +17,7 @@ os.environ.setdefault("DATABASE_TYPE", "sqlite")
 os.environ.setdefault("SQLITE_CONNECT_TIMEOUT_SECONDS", "5")
 os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-testing-only-not-for-production")
-os.environ.setdefault("FIELD_ENCRYPTION_KEY", "a".repeat(64))
+os.environ.setdefault("FIELD_ENCRYPTION_KEY", "a" * 64)
 
 # FIX [2026-07-19 P1-4]: 测试日志隔离——将 LOG_DIR 重定向到 per-session 临时目录，
 # 防止 pytest 运行时通过 app.main 导入触发 logger.add() 写入生产日志路径
