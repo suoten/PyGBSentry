@@ -1,10 +1,22 @@
-import os  # S-14 添加os导入，第37行os.path.basename依赖此模块
+import os
+import re
 import subprocess
 import threading
 import time
-import shlex
 from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+
 from loguru import logger
+
+from app.core.config import settings
+
+
+_SOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_INPUT_SCHEMES = {"rtsp", "rtsps", "rtmp", "rtmps", "http", "https"}
+_OUTPUT_SCHEMES = {"rtsp", "rtsps", "rtmp", "rtmps"}
+_PROTOCOL_WHITELIST = "rtsp,rtmp,rtmps,tcp,udp,rtp,tls,crypto,http,https"
+_SUPPORTED_PROFILES = {"copy", "h264_baseline"}
 
 
 @dataclass
@@ -16,79 +28,253 @@ class FfmpegProcessInfo:
 
 
 class FfmpegProxyManager:
+    """Start FFmpeg only from validated structured media parameters.
+
+    Arbitrary command strings are deliberately not accepted. Callers must supply
+    a network input/output URL (and the expected configured hosts), or use the
+    constrained local-file entry point for cached MP4 playback.
+    """
+
     def __init__(self):
-        # FIX: [2026-08-22 P0] 使用 RLock 替代 Lock：start() 在 with self._lock 内
-        # 调用 self.stop(sid)，stop() 内部再次 with self._lock。threading.Lock 非重入，
-        # 嵌套获取导致 start() 永久死锁；RLock 允许同一线程重入。
-        self._lock = threading.RLock()
+        self._lock = threading.Lock()
+        self._lifecycle_lock = threading.Lock()
         self._procs: dict[str, FfmpegProcessInfo] = {}
 
-    def start(self, source_id: str, cmd: str) -> FfmpegProcessInfo:
-        sid = str(source_id or "").strip()
-        if not sid:
-            raise ValueError("source_id required")
-        c = str(cmd or "").strip()
-        if not c:
-            raise ValueError("cmd required")
+    @staticmethod
+    def _source_id(value: str) -> str:
+        sid = str(value or "").strip()
+        if not _SOURCE_ID_RE.fullmatch(sid):
+            raise ValueError("Invalid FFmpeg source_id")
+        return sid
 
-        with self._lock:
-            self.stop(sid)
-            cmd_args = shlex.split(c)
-            # W-11 校验可执行文件路径，防止命令注入
-            if cmd_args:
-                import shutil
+    @staticmethod
+    def _binary() -> str:
+        configured = str(settings.FFMPEG_BIN or "").strip()
+        path = Path(configured).expanduser()
+        if not path.is_absolute():
+            raise ValueError("FFMPEG_BIN must be an absolute path")
+        try:
+            resolved = path.resolve(strict=True)
+        except OSError as exc:
+            raise ValueError("Configured FFmpeg binary does not exist") from exc
+        if resolved.name != "ffmpeg" or not resolved.is_file() or not os.access(resolved, os.X_OK):
+            raise ValueError("FFMPEG_BIN must point to an executable named ffmpeg")
+        return str(resolved)
 
-                ffmpeg_path = shutil.which(cmd_args[0])
-                if not ffmpeg_path or "ffmpeg" not in os.path.basename(ffmpeg_path).lower():
-                    raise ValueError(f"Executable must be ffmpeg, got: {cmd_args[0]}")
-                cmd_args[0] = ffmpeg_path
+    @staticmethod
+    def _validate_url(value: str, *, schemes: set[str], expected_host: str, label: str) -> tuple[str, str]:
+        url = str(value or "").strip()
+        if not url or any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in url):
+            raise ValueError(f"Invalid FFmpeg {label} URL")
+        try:
+            parsed = urlsplit(url)
+            host = (parsed.hostname or "").rstrip(".").lower()
+            # Accessing .port validates malformed and out-of-range port values.
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError(f"Invalid FFmpeg {label} URL") from exc
+        expected = str(expected_host or "").strip().strip("[]").rstrip(".").lower()
+        if parsed.scheme.lower() not in schemes or not host or not expected or host != expected:
+            raise ValueError(f"FFmpeg {label} URL must use an allowed protocol and the configured host")
+        if parsed.fragment:
+            raise ValueError(f"FFmpeg {label} URL fragments are not allowed")
+        return url, parsed.scheme.lower()
+
+    @staticmethod
+    def _profile_args(profile: str) -> list[str]:
+        normalized = str(profile or "").strip().lower()
+        if normalized not in _SUPPORTED_PROFILES:
+            raise ValueError("Unsupported FFmpeg profile; use copy or h264_baseline")
+        if normalized == "copy":
+            return ["-c", "copy"]
+        return [
+            "-c:v",
+            "libx264",
+            "-profile:v",
+            "baseline",
+            "-bf",
+            "0",
+            "-preset",
+            "ultrafast",
+            "-tune",
+            "zerolatency",
+            "-c:a",
+            "copy",
+        ]
+
+    @staticmethod
+    def _seek_args(seek_seconds: float | None) -> list[str]:
+        if seek_seconds is None:
+            return []
+        try:
+            value = float(seek_seconds)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Invalid FFmpeg seek position") from exc
+        if not 0 <= value <= 604800:
+            raise ValueError("FFmpeg seek position must be between 0 and 604800 seconds")
+        return ["-ss", f"{value:.3f}"]
+
+    def _build_network_args(
+        self,
+        input_url: str,
+        output_url: str,
+        *,
+        profile: str,
+        expected_input_host: str,
+        expected_output_host: str,
+        seek_seconds: float | None = None,
+    ) -> tuple[list[str], tuple[str, ...]]:
+        safe_input, input_scheme = self._validate_url(
+            input_url, schemes=_INPUT_SCHEMES, expected_host=expected_input_host, label="input"
+        )
+        safe_output, output_scheme = self._validate_url(
+            output_url, schemes=_OUTPUT_SCHEMES, expected_host=expected_output_host, label="output"
+        )
+        args = [
+            self._binary(),
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "warning",
+            "-protocol_whitelist",
+            _PROTOCOL_WHITELIST,
+            *self._seek_args(seek_seconds),
+        ]
+        if input_scheme in {"rtsp", "rtsps"}:
+            args.extend(["-rtsp_transport", "tcp"])
+        args.extend(["-i", safe_input, *self._profile_args(profile)])
+        if output_scheme in {"rtsp", "rtsps"}:
+            args.extend(["-f", "rtsp", "-rtsp_transport", "tcp"])
+        else:
+            args.extend(["-f", "flv"])
+        args.append(safe_output)
+        return args, (safe_input, safe_output)
+
+    def start_network(
+        self,
+        source_id: str,
+        input_url: str,
+        output_url: str,
+        *,
+        profile: str = "copy",
+        expected_input_host: str,
+        expected_output_host: str,
+    ) -> FfmpegProcessInfo:
+        sid = self._source_id(source_id)
+        args, redactions = self._build_network_args(
+            input_url,
+            output_url,
+            profile=profile,
+            expected_input_host=expected_input_host,
+            expected_output_host=expected_output_host,
+        )
+        return self._start(sid, args, redactions)
+
+    def start_file(
+        self,
+        source_id: str,
+        input_path: str,
+        output_url: str,
+        *,
+        allowed_file_root: str,
+        expected_output_host: str,
+        seek_seconds: float = 0,
+    ) -> FfmpegProcessInfo:
+        sid = self._source_id(source_id)
+        root = Path(allowed_file_root).expanduser().resolve()
+        try:
+            candidate = Path(input_path).expanduser().resolve(strict=True)
+            candidate.relative_to(root)
+        except (OSError, ValueError) as exc:
+            raise ValueError("FFmpeg input file must remain inside the configured media storage directory") from exc
+        if not candidate.is_file() or candidate.suffix.lower() != ".mp4":
+            raise ValueError("FFmpeg local input must be an existing MP4 file")
+        safe_output, output_scheme = self._validate_url(
+            output_url, schemes=_OUTPUT_SCHEMES, expected_host=expected_output_host, label="output"
+        )
+        args = [
+            self._binary(),
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "warning",
+            "-protocol_whitelist",
+            _PROTOCOL_WHITELIST,
+            "-re",
+            *self._seek_args(seek_seconds),
+            "-i",
+            str(candidate),
+            *self._profile_args("copy"),
+        ]
+        if output_scheme in {"rtsp", "rtsps"}:
+            args.extend(["-f", "rtsp", "-rtsp_transport", "tcp"])
+        else:
+            args.extend(["-f", "flv"])
+        args.append(safe_output)
+        return self._start(sid, args, (str(candidate), safe_output))
+
+    def _start(self, sid: str, args: list[str], redactions: tuple[str, ...]) -> FfmpegProcessInfo:
+        # Serialize lifecycle operations, but never hold the process registry lock
+        # while waiting for an FFmpeg process to exit.
+        with self._lifecycle_lock:
+            with self._lock:
+                previous = self._procs.pop(sid, None)
+            if previous:
+                self._stop_process(previous)
             try:
                 proc = subprocess.Popen(
-                    cmd_args,
+                    args,
                     shell=False,
+                    stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
                     bufsize=1,
+                    close_fds=True,
                 )
-            except (FileNotFoundError, OSError, PermissionError) as e:
-                logger.error(f"FFmpeg start failed: {e}")
-                raise ValueError(f"FFmpeg 进程启动失败: {e}") from e
-            info = FfmpegProcessInfo(source_id=sid, cmd=c, started_at=time.time(), proc=proc)
-            self._procs[sid] = info
-            self._attach_logger(info)
+            except (FileNotFoundError, OSError, PermissionError) as exc:
+                logger.error("FFmpeg start failed: {}", exc)
+                raise ValueError(f"FFmpeg 进程启动失败: {exc}") from exc
+            info = FfmpegProcessInfo(
+                source_id=sid,
+                cmd="ffmpeg <structured arguments redacted>",
+                started_at=time.time(),
+                proc=proc,
+            )
+            with self._lock:
+                self._procs[sid] = info
+            self._attach_logger(info, redactions)
             return info
 
-    def stop(self, source_id: str) -> bool:
-        sid = str(source_id or "").strip()
-        if not sid:
-            return False
-        info = None
-        with self._lock:
-            info = self._procs.pop(sid, None)
-        if not info:
-            return False
+    def _stop_process(self, info: FfmpegProcessInfo) -> None:
         try:
             if info.proc.poll() is None:
                 info.proc.terminate()
                 try:
                     info.proc.wait(timeout=5)
-                except Exception:
-                    try:
-                        info.proc.kill()
-                    except Exception as e:
-                        logger.warning(f"Error: {e}")
-        except Exception as e:
-            logger.warning(f"Error: {e}")
-        # W-23 FFmpeg进程停止后关闭stdout管道，防止文件描述符泄漏
+                except subprocess.TimeoutExpired:
+                    info.proc.kill()
+                    info.proc.wait(timeout=5)
+        except Exception as exc:
+            logger.warning("FFmpeg process stop failed: {}", exc)
         finally:
             try:
                 if info.proc.stdout:
                     info.proc.stdout.close()
-            except Exception as _close_err:
-                # FIX [2026-07-17 P3-20]: 描述性日志替代静默吞异常，便于发现 fd 泄漏
-                logger.warning(f"ffmpeg_proxy_manager: failed to close stdout pipe for source '{getattr(info, 'source_id', '?')}': {_close_err}")
-        return True
+            except Exception as exc:
+                logger.warning("Failed to close FFmpeg stdout pipe: {}", exc)
+
+    def stop(self, source_id: str) -> bool:
+        sid = str(source_id or "").strip()
+        if not sid:
+            return False
+        with self._lifecycle_lock:
+            with self._lock:
+                info = self._procs.pop(sid, None)
+            if info is None:
+                return False
+            self._stop_process(info)
+            return True
 
     def is_running(self, source_id: str) -> bool:
         sid = str(source_id or "").strip()
@@ -96,9 +282,7 @@ class FfmpegProxyManager:
             return False
         with self._lock:
             info = self._procs.get(sid)
-        if not info:
-            return False
-        return info.proc.poll() is None
+        return bool(info and info.proc.poll() is None)
 
     def get(self, source_id: str) -> FfmpegProcessInfo | None:
         sid = str(source_id or "").strip()
@@ -107,19 +291,22 @@ class FfmpegProxyManager:
         with self._lock:
             return self._procs.get(sid)
 
-    def _attach_logger(self, info: FfmpegProcessInfo) -> None:
+    def _attach_logger(self, info: FfmpegProcessInfo, redactions: tuple[str, ...]) -> None:
         def _reader():
             try:
                 assert info.proc.stdout is not None
                 for line in info.proc.stdout:
                     if not line:
                         continue
-                    logger.info("[ffmpeg:{}] {}", info.source_id, line.rstrip())
-            except Exception as e:
-                logger.warning(f"Error: {e}")
+                    safe_line = line.rstrip()
+                    for secret in redactions:
+                        if secret:
+                            safe_line = safe_line.replace(secret, "<redacted-url>")
+                    logger.info("[ffmpeg:{}] {}", info.source_id, safe_line)
+            except Exception as exc:
+                logger.warning("FFmpeg log reader failed: {}", exc)
 
-        t = threading.Thread(target=_reader, daemon=True)
-        t.start()
+        threading.Thread(target=_reader, daemon=True).start()
 
 
 ffmpeg_proxy_manager = FfmpegProxyManager()
