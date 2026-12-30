@@ -54,12 +54,29 @@ def test_failed_secret_audit_is_aggregated_per_ip(monkeypatch):
     now = 100.0
     monkeypatch.setattr(hook.time, "monotonic", lambda: now)
     hook._ZLM_FAILURE_AUDIT.clear()
+    monkeypatch.setattr(hook, "_ZLM_FAILURE_AUDIT_GLOBAL_WINDOW_START", -1.0)
+    monkeypatch.setattr(hook, "_ZLM_FAILURE_AUDIT_GLOBAL_COUNT", 0)
 
     assert hook._should_audit_failed_secret("10.0.0.8") == (True, 1)
     now += 1
     assert hook._should_audit_failed_secret("10.0.0.8") == (False, 2)
     now += hook._ZLM_FAILURE_AUDIT_WINDOW
     assert hook._should_audit_failed_secret("10.0.0.8") == (True, 3)
+
+
+def test_global_audit_write_cap_limits_distributed_failures(monkeypatch):
+    now = 1000.0
+    monkeypatch.setattr(hook.time, "monotonic", lambda: now)
+    hook._ZLM_FAILURE_AUDIT.clear()
+    monkeypatch.setattr(hook, "_ZLM_FAILURE_AUDIT_GLOBAL_WINDOW_START", -1.0)
+    monkeypatch.setattr(hook, "_ZLM_FAILURE_AUDIT_GLOBAL_COUNT", 0)
+
+    for index in range(hook._ZLM_FAILURE_AUDIT_GLOBAL_MAX):
+        should_write, _ = hook._should_audit_failed_secret(f"192.0.2.{index + 1}")
+        assert should_write is True
+
+    should_write, _ = hook._should_audit_failed_secret("198.51.100.1")
+    assert should_write is False
 
 
 @pytest.mark.asyncio
