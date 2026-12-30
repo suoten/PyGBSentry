@@ -615,8 +615,8 @@ async def _tcp_probe(host: str, port: int, timeout: float = 2.5) -> tuple[bool, 
         writer.close()
         try:
             await writer.wait_closed()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("TCP probe writer close failed: {}", exc)
         return True, elapsed, ""
     except asyncio.TimeoutError:
         return False, round((asyncio.get_running_loop().time() - start) * 1000, 1), "timeout"
