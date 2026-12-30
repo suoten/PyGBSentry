@@ -531,7 +531,11 @@ async def select_best_db_node(
     异步并发对所有 ZLM 节点进行健康检查与负载获取，采用 Least Connections (最小连接数) 算法选择最优节点。
     支持 Failover (故障转移)，自动剔除宕机节点。
     """
-    allowed_ids = {str(node_id) for node_id in candidate_node_ids} if candidate_node_ids is not None else None
+    allowed_ids = (
+        {str(node_id) for node_id in candidate_node_ids}
+        if candidate_node_ids is not None
+        else None
+    )
     nodes = await list_db_media_nodes(db)
     if allowed_ids is not None:
         nodes = [n for n in nodes if str(n.id) in allowed_ids]
