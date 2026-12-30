@@ -9,6 +9,13 @@ from contextlib import asynccontextmanager
 from loguru import logger
 import asyncio
 from app.core.async_utils import fire_and_forget  # P0-16: 安全的火-忘任务
+from app.core.embed_security import (
+    embed_script_json as _embed_script_json,
+    validated_embed_frame_ancestors as _validated_embed_frame_ancestors,
+    validated_embed_script_asset as _validated_embed_script_asset,
+)
+
+
 import random
 import sys
 import os
@@ -2570,13 +2577,6 @@ if __name__ == "__main__":
 # playToken 的直播地址(flv.js 优先,回退 hls.js/原生 HLS)。安全头中间件对该
 # 路径豁免 X-Frame-Options,允许第三方业务页面 iframe 嵌入。
 # ---------------------------------------------------------------------------
-from app.core.embed_security import (
-    embed_script_json as _embed_script_json,
-    validated_embed_frame_ancestors as _validated_embed_frame_ancestors,
-    validated_embed_script_asset as _validated_embed_script_asset,
-)
-
-
 _EMBED_PAGE_TEMPLATE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Live</title>
 <style>
