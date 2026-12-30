@@ -2619,6 +2619,10 @@ h265WebRtcWarning: '当前为 H.265 码流，部分浏览器可能不支持 WebR
     relatedConfig: '相关配置项'
   },
   plugin: {
+    trustedCodeWarning: '安全提示：插件代码在后端主进程内执行。当前沙箱不是操作系统级隔离；只安装来自可信来源并通过 Ed25519 包签名验证的插件。',
+    packageSignaturePlaceholder: '粘贴插件发布方提供的 Ed25519 包签名（必填）',
+    packageHash: '待签名的 ZIP SHA-256',
+    packageSignatureRequired: '必须提供插件包 Ed25519 签名才能安装',
     deprecated: '已废弃',
     deprecatedDetail: '该插件已废弃，不再建议新安装或新增采购。',
     restricted: '受限',
