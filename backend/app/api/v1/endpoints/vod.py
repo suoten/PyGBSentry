@@ -705,9 +705,7 @@ async def create_mp4_vod_channel(
         "name": row.name,
         "file_size": size,
         "file_size_text": _format_bytes(size),
-        "created_at": (
-            row.created_at.isoformat() if row.created_at else None
-        ),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
     }
 
 
