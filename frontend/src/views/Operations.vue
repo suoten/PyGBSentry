@@ -1348,7 +1348,8 @@ const mediaForm = ref({
   secret: '',
   is_embedded: false
   ,
-  auto_config_enabled: false
+  auto_config_enabled: false,
+  mp4_storage_group: ''
 })
 
 const fetchStatus = async () => {
