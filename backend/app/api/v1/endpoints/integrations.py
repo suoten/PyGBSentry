@@ -230,6 +230,7 @@ async def update_ffmpeg_cmd(
             extra_summary=f"cmd_id={cmd_id}",
         )
         raise HTTPException(status_code=400, detail="name/cmd_template is required")
+    cmd_template = _validate_ffmpeg_profile(cmd_template)
     row.name = name
     row.cmd_template = cmd_template
     row.enabled = "true" if payload.enabled else "false"
