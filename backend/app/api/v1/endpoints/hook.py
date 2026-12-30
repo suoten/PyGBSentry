@@ -215,14 +215,14 @@ async def verify_zlm_secret(request: Request, secret: str | None = None) -> bool
     if not secret:
         raise HTTPException(status_code=403, detail="ZLM secret invalid")
 
-    global_secret = str(settings.MEDIA_SERVER_SECRET or "").strip()
-    if global_secret and hmac.compare_digest(secret, global_secret):
-        return True
-
     try:
         secret_hash = _hash_secret(secret)
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail="Webhook secret verification is not configured") from exc
+
+    global_secret = str(settings.MEDIA_SERVER_SECRET or "").strip()
+    if global_secret and hmac.compare_digest(secret_hash, _hash_secret(global_secret)):
+        return True
 
     cached = _ZLM_SECRET_CACHE.get(secret_hash)
     if cached:
@@ -241,7 +241,7 @@ async def verify_zlm_secret(request: Request, secret: str | None = None) -> bool
     except Exception as exc:
         logger.warning("Failed to read configured media-node secrets: {}", exc)
 
-    if any(hmac.compare_digest(secret, candidate) for candidate in candidates):
+    if any(hmac.compare_digest(secret_hash, _hash_secret(candidate)) for candidate in candidates):
         _ZLM_SECRET_CACHE[secret_hash] = (True, time.monotonic())
         return True
 
@@ -313,17 +313,19 @@ async def _find_media_node_by_secret(session, secret: str | None) -> MediaNode |
     value = str(secret or "").strip()
     if not value:
         return None
-    if hmac.compare_digest(value, str(settings.MEDIA_SERVER_SECRET or "")):
+    try:
+        secret_hash = _hash_secret(value)
+    except RuntimeError:
+        return None
+    global_secret = str(settings.MEDIA_SERVER_SECRET or "").strip()
+    if global_secret and hmac.compare_digest(secret_hash, _hash_secret(global_secret)):
         embedded = await session.execute(select(MediaNode).where(MediaNode.is_embedded.is_(True)).limit(1))
         node = embedded.scalars().first()
         if node is not None:
             return node
     if not await _refresh_zlm_node_secret_index(session):
         return None
-    try:
-        node_id = _ZLM_NODE_SECRET_INDEX.get(_hash_secret(value))
-    except RuntimeError:
-        return None
+    node_id = _ZLM_NODE_SECRET_INDEX.get(secret_hash)
     if node_id:
         return await session.get(MediaNode, node_id)
     return None
