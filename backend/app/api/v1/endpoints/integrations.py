@@ -37,6 +37,15 @@ from loguru import logger
 router = APIRouter()
 
 
+def _invalidate_zlm_secret_cache() -> None:
+    try:
+        from app.api.v1.endpoints.hook import invalidate_zlm_secret_cache
+
+        invalidate_zlm_secret_cache()
+    except Exception as exc:
+        logger.warning("Unable to invalidate ZLM webhook secret cache: {}", exc)
+
+
 _ALLOWED_FFMPEG_PROFILES = {"copy", "h264_baseline"}
 
 
@@ -886,6 +895,7 @@ async def create_media_node(
     db.add(node)
     await db.commit()
     await db.refresh(node)
+    _invalidate_zlm_secret_cache()
     await safe_auth_audit(
         db,
         module="integrations",
@@ -949,6 +959,7 @@ async def update_media_node(
     node.is_embedded = payload.is_embedded
     node.auto_config_enabled = bool(payload.auto_config_enabled)
     await db.commit()
+    _invalidate_zlm_secret_cache()
     await safe_auth_audit(
         db,
         module="integrations",
@@ -988,6 +999,7 @@ async def delete_media_node(
         raise HTTPException(status_code=404, detail="Media node not found")
     await db.delete(node)
     await db.commit()
+    _invalidate_zlm_secret_cache()
     await safe_auth_audit(
         db,
         module="integrations",
