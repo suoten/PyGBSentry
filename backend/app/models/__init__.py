@@ -22,6 +22,7 @@ from app.models.device_position import DevicePosition
 from app.models.device_record_download_task import DeviceRecordDownloadTask
 from app.models.device_subscription import DeviceSubscription
 from app.models.ffmpeg_cmd import FfmpegCmd
+from app.models.embed_token_revocation import EmbedTokenRevocation
 from app.models.ip_blacklist import IpBlacklist
 from app.models.map_config import MapConfig
 from app.models.media_node import MediaNode
