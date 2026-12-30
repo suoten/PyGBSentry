@@ -2679,6 +2679,7 @@ startPlayback();
 @app.get("/embed/play", include_in_schema=False)
 async def embed_play_page():
     """Secure, third-party embeddable player with CSP, SRI and fragment token support."""
+    import base64 as _base64_embed
     import secrets as _secrets_embed
     from fastapi.responses import HTMLResponse
 
@@ -2693,7 +2694,7 @@ async def embed_play_page():
     except ValueError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    nonce = _secrets_embed.token_urlsafe(18)
+    nonce = _base64_embed.b64encode(_secrets_embed.token_bytes(18)).decode('ascii')
     html = (
         _EMBED_PAGE_TEMPLATE.replace("__CSP_NONCE__", nonce)
         .replace("__FLV_JS_JSON__", _embed_script_json(flv_url))
