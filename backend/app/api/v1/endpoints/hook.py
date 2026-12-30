@@ -309,6 +309,11 @@ async def _find_media_node_by_secret(session, secret: str | None) -> MediaNode |
     value = str(secret or "").strip()
     if not value:
         return None
+    if hmac.compare_digest(value, str(settings.MEDIA_SERVER_SECRET or "")):
+        embedded = await session.execute(select(MediaNode).where(MediaNode.is_embedded.is_(True)).limit(1))
+        node = embedded.scalars().first()
+        if node is not None:
+            return node
     if not await _refresh_zlm_node_secret_index(session):
         return None
     try:
@@ -316,12 +321,7 @@ async def _find_media_node_by_secret(session, secret: str | None) -> MediaNode |
     except RuntimeError:
         return None
     if node_id:
-        node = await session.get(MediaNode, node_id)
-        if node is not None:
-            return node
-    if value and hmac.compare_digest(value, str(settings.MEDIA_SERVER_SECRET or "")):
-        embedded = await session.execute(select(MediaNode).where(MediaNode.is_embedded.is_(True)).limit(1))
-        return embedded.scalars().first()
+        return await session.get(MediaNode, node_id)
     return None
 
 
