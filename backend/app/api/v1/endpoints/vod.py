@@ -597,10 +597,16 @@ def _vod_mp4_abs_path(tenant_id: str, file_name: str) -> str:
 def _validate_mp4_header(header: bytes) -> None:
     """Require an ISO-BMFF ftyp box before accepting an uploaded .mp4 file."""
     if len(header) < 12 or header[4:8] != b"ftyp":
-        raise HTTPException(status_code=400, detail="Invalid MP4 file: missing ftyp signature")
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid MP4 file: missing ftyp signature",
+        )
     box_size = int.from_bytes(header[:4], "big")
     if box_size not in (0, 1) and box_size < 16:
-        raise HTTPException(status_code=400, detail="Invalid MP4 file: malformed ftyp box")
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid MP4 file: malformed ftyp box",
+        )
 
 
 @router.post("/vod/mp4-channels", tags=["vod"])
@@ -635,7 +641,10 @@ async def create_mp4_vod_channel(
             raise HTTPException(status_code=400, detail="Empty file")
         size = len(first_chunk)
         if size > max_bytes:
-            raise HTTPException(status_code=413, detail=f"File too large (max {settings.VOD_MP4_MAX_MB} MB)")
+            raise HTTPException(
+                status_code=413,
+                detail=f"File too large (max {settings.VOD_MP4_MAX_MB} MB)",
+            )
         await asyncio.to_thread(out.write, first_chunk)
         while True:
             chunk = await file.read(1024 * 1024)
@@ -643,7 +652,10 @@ async def create_mp4_vod_channel(
                 break
             size += len(chunk)
             if size > max_bytes:
-                raise HTTPException(status_code=413, detail=f"File too large (max {settings.VOD_MP4_MAX_MB} MB)")
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File too large (max {settings.VOD_MP4_MAX_MB} MB)",
+                )
             await asyncio.to_thread(out.write, chunk)
     except HTTPException:
         try:
@@ -656,14 +668,19 @@ async def create_mp4_vod_channel(
             await asyncio.to_thread(_os.remove, abs_path)
         except OSError:
             pass
-        raise HTTPException(status_code=500, detail=f"Save failed: {str(e)[:120]}") from e
+        raise HTTPException(
+            status_code=500,
+            detail=f"Save failed: {str(e)[:120]}",
+        ) from e
     finally:
         if out is not None:
             await asyncio.to_thread(out.close)
 
     from app.models.mp4_vod import Mp4VodChannel
 
-    display_name = (name or _os.path.splitext(original_name)[0]).strip()[:128] or "MP4 Channel"
+    display_name = (
+        (name or _os.path.splitext(original_name)[0]).strip()[:128] or "MP4 Channel"
+    )
     row = Mp4VodChannel(
         tenant_id=tenant_id,
         name=display_name,
@@ -688,7 +705,9 @@ async def create_mp4_vod_channel(
         "name": row.name,
         "file_size": size,
         "file_size_text": _format_bytes(size),
-        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "created_at": (
+            row.created_at.isoformat() if row.created_at else None
+        ),
     }
 
 
