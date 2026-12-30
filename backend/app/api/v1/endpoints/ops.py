@@ -4,6 +4,7 @@ import datetime
 import os
 import signal
 import time
+from loguru import logger
 from fastapi import APIRouter, Depends, Request, BackgroundTasks, HTTPException
 from sqlalchemy import text, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -800,8 +801,8 @@ async def stream_diagnose(
                     if r2.status_code < 500:
                         hook_ok = True
                         probe_note = f" (host alias unreachable from backend host, verified via {local_url}: HTTP {r2.status_code})"
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Hook callback localhost fallback probe failed: {}", exc)
         items.append(
             {
                 "step": "hook_callback",
