@@ -98,9 +98,13 @@ def test_sip_trace_id_prefers_call_id_and_falls_back_to_request_identity():
     assert _sip_trace_id(None) == ""
 
 
-def test_sip_trace_id_is_limited_to_128_characters():
+def test_fallback_sip_trace_id_is_limited_to_128_characters():
     message = SimpleNamespace(
-        get_header=lambda name: "x" * 200 if name == "Call-ID" else "",
+        get_header=lambda name: {
+            "Call-ID": "",
+            "CSeq": "x" * 100,
+            "From": "y" * 100,
+        }.get(name, ""),
         method="REGISTER",
     )
 
