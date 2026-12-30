@@ -12,6 +12,23 @@ def _node(node_id, storage_group=None):
 
 
 class TestMp4StorageGroupFilter:
+    def test_runtime_node_preserves_storage_group(self):
+        from app.core.media_nodes_db import _to_runtime
+
+        source = SimpleNamespace(
+            id="node-a",
+            ip="127.0.0.1",
+            public_ip="127.0.0.1",
+            stream_ip="127.0.0.1",
+            http_port=8080,
+            rtp_proxy_port=30000,
+            decrypted_secret="plain-secret",
+            mp4_storage_group="shared-a",
+            is_online=True,
+        )
+        runtime = _to_runtime(source)
+        assert runtime.mp4_storage_group == "shared-a"
+
     def test_explicit_group_matches_only_exactly_assigned_nodes(self):
         from app.core.media_nodes_db import filter_mp4_storage_nodes
 
