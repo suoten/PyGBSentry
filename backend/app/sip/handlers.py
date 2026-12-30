@@ -331,7 +331,7 @@ async def _validate_digest_replay(auth_params: dict, fallback_user: str) -> tupl
     remain fail-closed. SIP_AUTH_ALLOW_STALE_NONCE is a separate high-risk
     compatibility switch and is disabled by default.
     """
-    relaxed_nc = bool(settings.SIP_AUTH_RELAXED)
+    relaxed_nc = bool(getattr(settings, "SIP_AUTH_RELAXED", False))
     allow_stale_nonce = bool(getattr(settings, "SIP_AUTH_ALLOW_STALE_NONCE", False))
     nonce = str(auth_params.get("nonce") or "")
     nc = str(auth_params.get("nc") or "00000001")
@@ -367,9 +367,9 @@ async def _validate_digest_replay(auth_params: dict, fallback_user: str) -> tupl
         )
 
     # 3. HMAC signature is mandatory in every mode.
-    secret = (settings.SIP_NONCE_SECRET or "").encode("utf-8", errors="ignore")
+    secret = str(getattr(settings, "SIP_NONCE_SECRET", "") or "").encode("utf-8", errors="ignore")
     if not secret:
-        secret = (settings.SECRET_KEY or "").encode("utf-8", errors="ignore")
+        secret = str(getattr(settings, "SECRET_KEY", "") or "").encode("utf-8", errors="ignore")
     if not secret:
         logger.error("[DigestAuth] no secret configured for nonce HMAC verification")
         return False, "nonce signature secret is not configured"
