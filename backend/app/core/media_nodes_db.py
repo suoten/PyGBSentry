@@ -542,7 +542,9 @@ async def select_best_db_node(
         result = await db.execute(select(MediaNode).where(MediaNode.is_embedded.is_(False) | MediaNode.is_embedded.is_(None)))
         db_nodes = result.scalars().all()
         if db_nodes:
-            nodes = [_to_runtime(n) for n in db_nodes if allowed_ids is None or str(n.id) in allowed_ids]
+            filtered_db_nodes = [n for n in db_nodes if allowed_ids is None or str(n.id) in allowed_ids]
+            if filtered_db_nodes:
+                nodes = [_to_runtime(n) for n in filtered_db_nodes]
     except Exception as e:
         logger.warning(f"select_best_db_node: failed to query non-embedded nodes: {e}")
 
