@@ -40,19 +40,13 @@ async def _resolve_tenant_id(fields: dict) -> str | None:
     try:
         async with AsyncSessionLocal() as session:
             if platform_id:
-                platform = (
-                    await session.execute(
-                        select(ParentPlatform).where(ParentPlatform.id == platform_id)
-                    )
-                ).scalars().first()
+                platform = (await session.execute(select(ParentPlatform).where(ParentPlatform.id == platform_id))).scalars().first()
                 if not platform:
                     return None
                 resolved_tenants.add(str(platform.tenant_id or "default"))
 
             if device_id:
-                asset = (
-                    await session.execute(select(Asset).where(Asset.gb_id == device_id))
-                ).scalars().first()
+                asset = (await session.execute(select(Asset).where(Asset.gb_id == device_id))).scalars().first()
                 if not asset:
                     return None
                 resolved_tenants.add(str(asset.tenant_id or "default"))
@@ -76,15 +70,7 @@ async def store_sip_trace_event(payload: dict) -> None:
     event = str(payload.get("event") or "").strip()
     if not event:
         return
-    trace_id = (
-        str(
-            payload.get("trace_id")
-            or payload.get("call_id")
-            or payload.get("X-Trace-ID")
-            or ""
-        ).strip()
-        or None
-    )
+    trace_id = str(payload.get("trace_id") or payload.get("call_id") or payload.get("X-Trace-ID") or "").strip() or None
     platform_id = payload.get("platform_id")
     device_id = payload.get("device_id")
     channel_id = payload.get("channel_id")
