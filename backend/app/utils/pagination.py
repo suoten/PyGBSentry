@@ -52,7 +52,13 @@ async def paginate_with_window(
     raw_rows = result.all()
 
     if not raw_rows:
-        return [], 0
+        # A window count is attached to each returned row. When the requested
+        # page is beyond the end, there is no row from which to read that count.
+        # Run a count-only fallback so callers still receive the true total.
+        count_source = base_stmt.where(and_(*conditions)) if conditions else base_stmt
+        count_stmt = select(func.count()).select_from(count_source.order_by(None).subquery())
+        count_result = await db.execute(count_stmt)
+        return [], int(count_result.scalar_one())
 
     total = int(raw_rows[0]._total)
     # 去除 _total 列，返回原始列
