@@ -94,3 +94,36 @@ def test_mp4_tenant_directory_is_restricted_to_owner(tmp_path):
     directory.mkdir(mode=0o755)
     vod._prepare_vod_mp4_tenant_dir(str(directory))
     assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+
+
+def test_failed_mp4_upload_closes_file_before_removing_it(tmp_path, monkeypatch):
+    path = tmp_path / "incomplete.mp4"
+
+    class OpenUpload:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    output = OpenUpload()
+    removed = []
+
+    def remove_after_close(target):
+        assert output.closed
+        removed.append(target)
+
+    monkeypatch.setattr(vod._os, "remove", remove_after_close)
+    vod._finish_vod_mp4_upload(output, str(path), remove=True)
+
+    assert removed == [str(path)]
+
+
+
+def test_failed_mp4_file_creation_does_not_remove_unowned_path(tmp_path, monkeypatch):
+    path = tmp_path / "already-exists.mp4"
+    removed = []
+
+    monkeypatch.setattr(vod._os, "remove", lambda target: removed.append(target))
+    vod._finish_vod_mp4_upload(None, str(path), remove=True)
+
+    assert removed == []

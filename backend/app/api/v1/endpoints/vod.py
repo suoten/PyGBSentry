@@ -663,6 +663,19 @@ def _open_vod_mp4_file(path: str):
         raise
 
 
+def _finish_vod_mp4_upload(output, path: str, *, remove: bool = False) -> None:
+    """Close an upload handle before optionally removing its incomplete file."""
+    try:
+        if output is not None:
+            output.close()
+    finally:
+        if remove and output is not None:
+            try:
+                _os.remove(path)
+            except OSError:
+                pass
+
+
 @router.post("/vod/mp4-channels", tags=["vod"])
 async def create_mp4_vod_channel(
     request: Request = None,
@@ -686,6 +699,7 @@ async def create_mp4_vod_channel(
 
     size = 0
     out = None
+    cleanup_failed_upload = False
     try:
         # File IO is offloaded from the event loop; upload reads remain asynchronous.
         out = await asyncio.to_thread(_open_vod_mp4_file, abs_path)
@@ -712,23 +726,16 @@ async def create_mp4_vod_channel(
                 )
             await asyncio.to_thread(out.write, chunk)
     except HTTPException:
-        try:
-            await asyncio.to_thread(_os.remove, abs_path)
-        except OSError:
-            pass
+        cleanup_failed_upload = True
         raise
     except Exception as e:
-        try:
-            await asyncio.to_thread(_os.remove, abs_path)
-        except OSError:
-            pass
+        cleanup_failed_upload = True
         raise HTTPException(
             status_code=500,
             detail=f"Save failed: {str(e)[:120]}",
         ) from e
     finally:
-        if out is not None:
-            await asyncio.to_thread(out.close)
+        await asyncio.to_thread(_finish_vod_mp4_upload, out, abs_path, remove=cleanup_failed_upload)
 
     from app.models.mp4_vod import Mp4VodChannel
 
