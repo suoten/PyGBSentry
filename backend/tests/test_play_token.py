@@ -195,3 +195,21 @@ class TestShouldAllowNoToken(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEmbedTokenJti(unittest.TestCase):
+    def test_new_embed_tokens_include_unique_jti(self):
+        from app.core.play_token import issue_embed_token, verify_embed_token
+
+        token_a, exp_a = issue_embed_token("tenant-a", "channel-1", 24, issued_by="admin")
+        token_b, _ = issue_embed_token("tenant-a", "channel-1", 24, issued_by="admin")
+        claims_a = verify_embed_token(token_a)
+        claims_b = verify_embed_token(token_b)
+
+        self.assertIsNotNone(claims_a)
+        self.assertIsNotNone(claims_b)
+        self.assertTrue(claims_a["jti"])
+        self.assertNotEqual(claims_a["jti"], claims_b["jti"])
+        self.assertEqual(claims_a["tenant"], "tenant-a")
+        self.assertEqual(claims_a["channel"], "channel-1")
+        self.assertEqual(claims_a["exp"], exp_a)
