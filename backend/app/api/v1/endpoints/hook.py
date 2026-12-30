@@ -93,7 +93,7 @@ def invalidate_zlm_secret_cache() -> None:
 
 
 async def _refresh_zlm_node_secret_index(session=None) -> bool:
-    """Build a short-lived HMAC -> node-id index instead of decrypting every row per hook."""
+    """Build a short-lived HMAC-to-node index without decrypting rows per webhook."""
     global _ZLM_NODE_SECRET_INDEX, _ZLM_NODE_SECRET_INDEX_UPDATED_AT
     now = time.monotonic()
     if (
