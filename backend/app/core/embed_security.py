@@ -1,12 +1,25 @@
 from __future__ import annotations
 
+import base64
 import json
 import re
 from urllib.parse import unquote, urlsplit
 
 
-_SRI_RE = re.compile(r"sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}")
-_FRAME_HOST_RE = re.compile(r"^https://(?:\*\.)?[A-Za-z0-9.-]+(?::[0-9]{1,5})?$")
+_SRI_RE = re.compile(r"^(sha256|sha384|sha512)-([A-Za-z0-9+/]+={0,2})$")
+_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+
+
+def _valid_sri(value: str) -> bool:
+    match = _SRI_RE.fullmatch(value)
+    if not match:
+        return False
+    algorithm, encoded = match.groups()
+    expected_length = {"sha256": 32, "sha384": 48, "sha512": 64}[algorithm]
+    try:
+        return len(base64.b64decode(encoded, validate=True)) == expected_length
+    except (ValueError, base64.binascii.Error):
+        return False
 
 
 def validated_embed_script_asset(raw_url: str, raw_integrity: str) -> tuple[str, str, str]:
@@ -15,7 +28,7 @@ def validated_embed_script_asset(raw_url: str, raw_integrity: str) -> tuple[str,
     integrity = str(raw_integrity or "").strip()
     if not url or len(url) > 2048 or any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in url) or "\\" in url:
         return "", "", ""
-    sri_ok = bool(_SRI_RE.fullmatch(integrity))
+    sri_ok = _valid_sri(integrity)
     try:
         parsed = urlsplit(url)
         _ = parsed.port
@@ -47,7 +60,25 @@ def validated_embed_frame_ancestors(value: str) -> str:
     for token in tokens:
         if token in {"'self'", "'none'"}:
             continue
-        if not _FRAME_HOST_RE.fullmatch(token):
+        try:
+            parsed = urlsplit(token)
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError("Invalid HTTPS frame ancestor origin") from exc
+        host = (parsed.hostname or "").lower()
+        if host.startswith("*."):
+            host = host[2:]
+        labels = host.split(".")
+        if (
+            parsed.scheme.lower() != "https"
+            or not host
+            or parsed.username
+            or parsed.password
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+            or any(not _LABEL_RE.fullmatch(label) for label in labels)
+        ):
             raise ValueError("STREAM_EMBED_FRAME_ANCESTORS accepts only 'self', 'none' or HTTPS origins")
     return " ".join(tokens)
 
