@@ -2619,6 +2619,10 @@ h265WebRtcWarning: 'H.265 stream detected. Some browsers may not support H.265 v
     relatedConfig: 'Related Config'
   },
   plugin: {
+    trustedCodeWarning: 'Security notice: plugins execute inside the backend process. This is not an OS-level sandbox; install only trusted plugins with a valid Ed25519 package signature.',
+    packageSignaturePlaceholder: 'Paste the Ed25519 package signature from the plugin publisher (required)',
+    packageHash: 'ZIP SHA-256 to be signed',
+    packageSignatureRequired: 'An Ed25519 package signature is required to install plugins',
     deprecated: 'Deprecated',
     deprecatedDetail: 'This plugin is deprecated, new installations or purchases are not recommended.',
     restricted: 'Restricted',
