@@ -652,6 +652,16 @@ pygbsentry plugin encrypt my_plugin
 pygbsentry plugin sign my_plugin --key-path ~/.pygbsentry/private_key.pem
 ```
 
+## 插件执行信任模型与包签名
+
+**当前插件在后端主进程内执行，不是操作系统级安全沙箱。** 运行时 API 拦截和文件写入限制只能作为纵深防护，不能阻止恶意插件读取进程可访问的环境变量、数据库凭据或调用未拦截的系统接口。应将可安装插件视为完全信任代码，只安装来自可信发布方的插件。
+
+- 默认启用 `PLUGIN_PACKAGE_SIGNATURE_REQUIRED=true`，未提供包 SHA-256 与 Ed25519 包签名的 ZIP 安装会被拒绝。
+- 配置 `PLUGIN_PACKAGE_ED25519_PUBLIC_KEY`，或使用受信任的 `LICENSE_ED25519_PUBLIC_KEY` 作为验签公钥；未配置公钥时验签失败并拒绝安装。
+- 本地 ZIP 上传接口接受 `package_sha256` 和 `package_signature` 表单字段；插件中心会自动计算 ZIP SHA-256，操作者仍须提供发布方签名。
+- 包签名会在 ZIP 解压或替换已安装插件目录之前验证。不要关闭签名要求来绕过安装失败。
+- 进程/容器隔离、受控 RPC、能力令牌和资源限制仍属于后续架构工作；不要将当前运行时拦截描述为强安全边界。
+
 ## 🔐 安全最佳实践
 
 ### 1. 输入验证
