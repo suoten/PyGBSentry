@@ -15,7 +15,7 @@ from app.core.config import settings
 _SOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _INPUT_SCHEMES = {"rtsp", "rtsps", "rtmp", "rtmps", "http", "https"}
 _OUTPUT_SCHEMES = {"rtsp", "rtsps", "rtmp", "rtmps"}
-_PROTOCOL_WHITELIST = "rtsp,rtmp,rtmps,tcp,udp,rtp,tls,crypto,http,https"
+_PROTOCOL_WHITELIST = "rtsp,rtsps,rtmp,rtmps,tcp,udp,rtp,tls,crypto,http,https"
 _SUPPORTED_PROFILES = {"copy", "h264_baseline"}
 
 
