@@ -9,7 +9,6 @@ router = APIRouter()
 _ALLOWED_SIP_TRACE_ROLES = {"admin", "owner"}
 
 
-
 def _tenant_scoped_recent_traces(traces, tenant_id: str) -> list[dict]:
     """Return only historical traces explicitly tagged for this tenant."""
     if not isinstance(traces, (list, tuple)):
@@ -34,10 +33,14 @@ class SipTraceManager:
             plugin_manager.recent_sip_traces, tenant_id
         )
         if recent_traces:
-            await websocket.send_text(json.dumps({"type": "init", "data": recent_traces}))
+            await websocket.send_text(
+                json.dumps({"type": "init", "data": recent_traces})
+            )
 
     def disconnect(self, websocket: WebSocket):
-        self.active_connections = [(ws, tid) for ws, tid in self.active_connections if ws is not websocket]
+        self.active_connections = [
+            (ws, tid) for ws, tid in self.active_connections if ws is not websocket
+        ]
 
     async def broadcast_trace(self, trace_data: dict, tenant_id: str):
         if not self.active_connections:
@@ -53,7 +56,11 @@ class SipTraceManager:
             except (RuntimeError, ConnectionError, OSError):
                 dead_connections.append(connection)
         if dead_connections:
-            self.active_connections = [(ws, tid) for ws, tid in self.active_connections if ws not in dead_connections]
+            self.active_connections = [
+                (ws, tid)
+                for ws, tid in self.active_connections
+                if ws not in dead_connections
+            ]
             logger.debug(f"Cleaned up {len(dead_connections)} dead SIP trace WebSocket connections")
 
 
