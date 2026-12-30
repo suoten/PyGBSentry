@@ -184,6 +184,25 @@ def test_fixed_binary_requires_absolute_executable_path(monkeypatch):
         manager._binary()
 
 
+def test_stop_waits_without_holding_registry_lock(ffmpeg_runtime):
+    process, _ = ffmpeg_runtime
+    manager = ffmpeg_module.FfmpegProxyManager()
+    manager.start_network(
+        "camera_01",
+        "rtsp://camera.internal:554/live/main",
+        "rtmp://media.internal:1935/live/camera_01",
+        expected_input_host="camera.internal",
+        expected_output_host="media.internal",
+    )
+
+    def wait_without_registry_lock(timeout=None):
+        assert manager.get("camera_01") is None
+        return 0
+
+    process.wait = wait_without_registry_lock
+    assert manager.stop("camera_01") is True
+
+
 def test_stop_removes_process(ffmpeg_runtime):
     process, _ = ffmpeg_runtime
     manager = ffmpeg_module.FfmpegProxyManager()
