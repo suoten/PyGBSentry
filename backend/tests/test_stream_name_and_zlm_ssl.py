@@ -5,7 +5,7 @@ from app.utils.zlm_ssl import validate_and_merge_ssl_pem
 
 
 def test_normalize_stream_name_replaces_unsafe_characters():
-    assert normalize_stream_name(" camera/北区 01 ") == "camera___01"
+    assert normalize_stream_name(" camera/北区 01 ") == "camera____01"
 
 
 @pytest.mark.parametrize(
