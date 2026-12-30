@@ -37,6 +37,16 @@ from loguru import logger
 router = APIRouter()
 
 
+_ALLOWED_FFMPEG_PROFILES = {"copy", "h264_baseline"}
+
+
+def _validate_ffmpeg_profile(value: str) -> str:
+    profile = str(value or "").strip().lower()
+    if profile not in _ALLOWED_FFMPEG_PROFILES:
+        raise HTTPException(status_code=400, detail="FFmpeg profile must be copy or h264_baseline")
+    return profile
+
+
 def _audit_tid(user: User) -> str:
     return (user.tenant_id or "default").strip() or "default"
 
@@ -153,6 +163,7 @@ async def create_ffmpeg_cmd(
             detail="name_or_cmd_required",
         )
         raise HTTPException(status_code=400, detail="name/cmd_template is required")
+    cmd_template = _validate_ffmpeg_profile(cmd_template)
     row = FfmpegCmd(
         tenant_id=tenant_id,
         name=name,
@@ -1870,10 +1881,16 @@ async def set_access_source_desired_state(
                     logger.debug(f"非关键操作失败: {e}")
 
                 output_url = f"rtmp://{proxy_host}:{proxy_rtmp_port}/live/{stream_name}"
-                cmd_tpl = str(cmd_row.cmd_template or "")
-                cmd = cmd_tpl.replace("{input}", target_url).replace("{output}", output_url).replace("{stream}", stream_name).replace("{app}", "live")
+                profile = _validate_ffmpeg_profile(cmd_row.cmd_template)
                 try:
-                    ffmpeg_proxy_manager.start(source.id, cmd)
+                    ffmpeg_proxy_manager.start_network(
+                        source.id,
+                        target_url,
+                        output_url,
+                        profile=profile,
+                        expected_input_host=source.host,
+                        expected_output_host=proxy_host,
+                    )
                     await _update_source_runtime(
                         db,
                         source,
