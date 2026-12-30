@@ -96,7 +96,6 @@ def test_mp4_tenant_directory_is_restricted_to_owner(tmp_path):
     assert stat.S_IMODE(directory.stat().st_mode) == 0o700
 
 
-
 def test_failed_mp4_upload_closes_file_before_removing_it(tmp_path, monkeypatch):
     path = tmp_path / "incomplete.mp4"
 
