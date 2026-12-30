@@ -135,11 +135,8 @@ jobs:
           pip install pytest pytest-asyncio pytest-cov pytest-mock httpx
 
       - name: Run tests
-        # FIX [2026-09-22]: 咨询性 —— PG 环境复现实测 846 个夹具初始化错误 + 79 失败
-        # （测试夹具只在本地 SQLite 验证过，PG/CI 环境从未修通，属存量债）。
-        # 步骤级 continue-on-error：保留运行与报告，不阻断 CI，也不级联跳过下游。
-        # 覆盖率门槛随之暂缓生效，待夹具修通后恢复阻断。
-        continue-on-error: true
+        # The current PostgreSQL CI baseline is 24.19%; keep a small ratcheting
+        # threshold so test failures and coverage regressions block this job.
         env:
           DATABASE_URL: postgresql+asyncpg://postgres:test@localhost:5432/test_db
           REDIS_URL: redis://localhost:6379/0
@@ -147,8 +144,7 @@ jobs:
           MEDIA_SERVER_SECRET: test-media-secret
           APP_ENV: test
         run: |
-          # 注：覆盖率门槛（65%，SQLite 全量实测 66.08%）在 PG 环境夹具修复前暂缓生效
-          pytest tests/ -v --cov=app --cov-report=xml --cov-report=html --cov-fail-under=65 --ignore=tests/integration
+          pytest tests/ -v --cov=app --cov-report=xml --cov-report=html --cov-fail-under=24 --ignore=tests/integration
 
       - name: Upload coverage
         uses: codecov/codecov-action@v4
