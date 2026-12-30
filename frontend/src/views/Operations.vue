@@ -891,7 +891,7 @@ v-for="d in cascadeDiagnosis.diagnostics" :key="d.key" class="p-3 rounded" :styl
     <AppDialog v-model="portPoolDialogVisible" :title="t('ops.portPoolStatus')" size="medium">
       <el-table v-loading="portPoolLoading" :data="portPoolStatus" border size="small" :empty-text="t('common.noData')">
         <el-table-column prop="node_ip" :label="t('ops.nodeId')" width="140" />
-        <el-table-column prop="protocol" :label="t('ops.protocol')" width="100" />
+        
         <el-table-column prop="total" :label="t('ops.totalPorts')" width="100" />
         <el-table-column prop="used" :label="t('ops.used')" width="80" />
         <el-table-column prop="free" :label="t('ops.free')" width="80" />
@@ -913,7 +913,7 @@ v-for="d in cascadeDiagnosis.diagnostics" :key="d.key" class="p-3 rounded" :styl
       <el-table v-loading="ffmpegLoading" :data="ffmpegCmds" border size="small" :empty-text="t('ops.noFfmpegCommands')">
         <el-table-column prop="name" :label="t('common.name')" width="160" />
         <el-table-column prop="protocol" :label="t('ops.protocol')" width="100" />
-        <el-table-column prop="cmd" :label="t('ops.commandTemplate')" min-width="300" show-overflow-tooltip />
+        <el-table-column prop="cmd_template" :label="t('ops.commandTemplate')" min-width="180" />
         <el-table-column :label="t('common.action')" width="140" fixed="right">
           <template #default="{ row }">
             <el-button size="small" link type="primary" @click="openFfmpegCmdDialog(row)">{{ t('common.edit') }}</el-button>
@@ -935,11 +935,11 @@ v-for="d in cascadeDiagnosis.diagnostics" :key="d.key" class="p-3 rounded" :styl
         <el-form-item :label="t('common.name')" required>
           <el-input v-model="ffmpegCmdForm.name" :placeholder="t('ops.commandNamePlaceholder')" />
         </el-form-item>
-        <el-form-item :label="t('ops.protocol')">
-          <el-input v-model="ffmpegCmdForm.protocol" :placeholder="t('ops.protocolPlaceholder')" />
-        </el-form-item>
         <el-form-item :label="t('ops.commandTemplate')" required>
-          <el-input v-model="ffmpegCmdForm.cmd" type="textarea" :rows="4" :placeholder="t('ops.cmdTemplatePlaceholder')" />
+          <el-select v-model="ffmpegCmdForm.cmd_template" style="width: 100%">
+            <el-option label="Copy streams" value="copy" />
+            <el-option label="H.264 Baseline (low latency)" value="h264_baseline" />
+          </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -2183,12 +2183,12 @@ const showPortPoolStatus = async () => {
 }
 
 const ffmpegDialogVisible = ref(false)
-const ffmpegCmds = ref<{ id: string; name: string; protocol: string; cmd: string }[]>([])
+const ffmpegCmds = ref<{ id: string; name: string; cmd_template: string }[]>([])
 const ffmpegLoading = ref(false)
 const ffmpegCmdDialogVisible = ref(false)
 const editingFfmpegCmdId = ref('')
 const savingFfmpegCmd = ref(false)
-const ffmpegCmdForm = ref({ name: '', protocol: '', cmd: '' })
+const ffmpegCmdForm = ref({ name: '', cmd_template: 'copy' })
 
 const showFfmpegCmds = async () => {
   ffmpegDialogVisible.value = true
@@ -2207,10 +2207,10 @@ const showFfmpegCmds = async () => {
 const openFfmpegCmdDialog = (row?: Record<string, unknown>) => {
   if (row) {
     editingFfmpegCmdId.value = String(row.id || '')
-    ffmpegCmdForm.value = { name: String(row.name || ''), protocol: String(row.protocol || ''), cmd: String(row.cmd || '') }
+    ffmpegCmdForm.value = { name: String(row.name || ''), cmd_template: String(row.cmd_template || 'copy') }
   } else {
     editingFfmpegCmdId.value = ''
-    ffmpegCmdForm.value = { name: '', protocol: '', cmd: '' }
+    ffmpegCmdForm.value = { name: '', cmd_template: 'copy' }
   }
   ffmpegCmdDialogVisible.value = true
 }
