@@ -422,6 +422,8 @@ class Settings(BaseSettings):
 
     # Plugin dependency auto-install (for self-contained AI plugins)
     PLUGIN_AUTO_INSTALL_DEPENDENCIES: bool = False  # 供应链安全, dev 环境可设 True
+    # Runtime plugin dependencies are installed only from this operator-configured HTTPS index.
+    PLUGIN_PIP_INDEX_URL: str = "https://pypi.org/simple"
     PLUGIN_DEPENDENCY_INSTALL_TIMEOUT_SECONDS: int = 300
     PLUGIN_DEPENDENCY_VENDOR_DIR_NAME: str = ".vendor"
     # G-15: 插件依赖 venv 隔离（可选增强，与 .vendor 方式二选一）
