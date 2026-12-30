@@ -28,6 +28,7 @@ from app.core.config import settings
 from app.core.play_token import issue_embed_token, issue_play_token, verify_embed_token
 from app.db.session import get_db
 from app.models.asset import Asset
+from app.models.embed_token_revocation import EmbedTokenRevocation
 from app.models.resource import Resource
 from app.models.user import User
 
@@ -42,6 +43,25 @@ class EmbedLinkRequest(BaseModel):
 
 class EmbedResolveRequest(BaseModel):
     token: str
+
+
+class EmbedRevokeRequest(BaseModel):
+    token: str
+
+
+async def _ensure_embed_token_not_revoked(db: AsyncSession, claims: dict) -> None:
+    jti = str(claims.get("jti") or "").strip()
+    if not jti:
+        # Legacy tokens remain valid until their original expiry, but cannot be
+        # individually revoked. All newly issued tokens include a JTI.
+        return
+    try:
+        revoked = await db.get(EmbedTokenRevocation, jti)
+    except Exception as exc:
+        logger.error("Embed token revocation lookup failed: {}", exc)
+        raise HTTPException(status_code=503, detail="Embed token verification temporarily unavailable") from exc
+    if revoked is not None:
+        raise HTTPException(status_code=401, detail="Embed token has been revoked")
 
 
 @router.post("/links")
@@ -107,6 +127,50 @@ async def create_embed_link(
     }
 
 
+@router.post("/links/revoke")
+async def revoke_embed_link(
+    payload: EmbedRevokeRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_active_user),
+):
+    """Revoke an embed token issued for a channel in the caller's tenant."""
+    token = str(payload.token or "").strip()
+    claims = verify_embed_token(token)
+    if not claims:
+        raise HTTPException(status_code=400, detail="Invalid or expired embed token")
+    jti = str(claims.get("jti") or "").strip()
+    if not jti:
+        raise HTTPException(status_code=400, detail="Legacy embed tokens cannot be individually revoked")
+    tenant_id = str(claims.get("tenant") or "default")
+    channel_id = str(claims.get("channel") or "")
+    stmt = select(Resource).where(
+        Resource.node_type == "channel",
+        Resource.gb_id == channel_id,
+        Resource.tenant_id == tenant_id,
+    )
+    if not current_user.is_superuser:
+        stmt = stmt.where(Resource.tenant_id == (current_user.tenant_id or "default"))
+    resource = (await db.execute(stmt.limit(1))).scalars().first()
+    if not resource:
+        raise HTTPException(status_code=404, detail="Channel not found")
+
+    existing = await db.get(EmbedTokenRevocation, jti)
+    if existing is not None:
+        return {"revoked": True, "already_revoked": True}
+    expires_at = datetime.fromtimestamp(int(claims.get("exp") or 0), tz=timezone.utc)
+    db.add(
+        EmbedTokenRevocation(
+            jti=jti,
+            tenant_id=tenant_id,
+            channel_id=channel_id,
+            expires_at=expires_at,
+            revoked_by=str(current_user.id or "")[:64] or None,
+        )
+    )
+    await db.commit()
+    return {"revoked": True, "already_revoked": False}
+
+
 @router.post("/resolve")
 async def resolve_embed_link(
     payload: EmbedResolveRequest,
@@ -121,6 +185,7 @@ async def resolve_embed_link(
     claims = verify_embed_token(token)
     if not claims:
         raise HTTPException(status_code=401, detail="Invalid or expired embed token")
+    await _ensure_embed_token_not_revoked(db, claims)
     tenant_id = str(claims.get("tenant") or "default")
     channel_id = str(claims.get("channel") or "")
 
