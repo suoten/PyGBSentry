@@ -255,7 +255,14 @@ async def add_ffmpeg_source(
     host: str, http_port: int, secret: str, src_url: str, dst_url: str, timeout_ms: int = 10000, enable_hls: int = 0, enable_mp4: int = 0
 ) -> str:
     url = f"http://{host}:{http_port}/index/api/addFFmpegSource"
-    form_data = {"secret": secret, "src_url": src_url, "dst_url": dst_url, "timeout_ms": timeout_ms, "enable_hls": enable_hls, "enable_mp4": enable_mp4}
+    form_data = {
+        "secret": secret,
+        "src_url": src_url,
+        "dst_url": dst_url,
+        "timeout_ms": timeout_ms,
+        "enable_hls": enable_hls,
+        "enable_mp4": enable_mp4,
+    }
     try:
         client = await _get_zlm_client()
         r = await client.post(url, data=form_data, timeout=5.0)
