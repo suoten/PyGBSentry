@@ -662,6 +662,12 @@ pygbsentry plugin sign my_plugin --key-path ~/.pygbsentry/private_key.pem
 - 包签名会在 ZIP 解压或替换已安装插件目录之前验证。不要关闭签名要求来绕过安装失败。
 - 进程/容器隔离、受控 RPC、能力令牌和资源限制仍属于后续架构工作；不要将当前运行时拦截描述为强安全边界。
 
+### 插件 Python 依赖
+
+- 插件 `plugin.json` 的依赖声明和 `requirements.txt` 必须使用精确版本，例如 `requests==2.32.3`；未锁定版本、直接 URL、Git、`file://`、本地路径和 pip 命令行选项都会被拒绝。
+- 运行时依赖安装默认关闭（`PLUGIN_AUTO_INSTALL_DEPENDENCIES=false`）。生产环境优先随已签名插件包提供经过审核的依赖 wheel。
+- 如确需自动安装，服务端仅从运维配置的 HTTPS 索引（`PLUGIN_PIP_INDEX_URL`）安装，并强制 `--only-binary=:all:`、隔离 pip 配置和无交互模式；不要允许插件清单自行指定索引源。
+
 ## 🔐 安全最佳实践
 
 ### 1. 输入验证
