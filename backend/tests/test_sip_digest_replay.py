@@ -189,3 +189,51 @@ async def test_stale_nonce_compatibility_switch_still_requires_signature_and_rep
     assert valid is True
     assert reason == ""
     assert len(backend.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_digest_replay_rejects_reused_nonce_count_by_default(monkeypatch, replay_settings):
+    backend = _ReplayBackend(result=False)
+    monkeypatch.setattr(handlers, "get_sip_state_backend", lambda: backend)
+
+    valid, reason = await handlers._validate_digest_replay(
+        {"username": "device-1", "nonce": _signed_nonce(), "nc": "00000002"},
+        "fallback-device",
+    )
+
+    assert valid is False
+    assert reason == "replay_detected"
+    assert len(backend.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_relaxed_mode_only_bypasses_confirmed_nonce_count_replay(monkeypatch, replay_settings):
+    monkeypatch.setattr(handlers, "SIP_AUTH_RELAXED", True)
+    backend = _ReplayBackend(result=False)
+    monkeypatch.setattr(handlers, "get_sip_state_backend", lambda: backend)
+
+    valid, reason = await handlers._validate_digest_replay(
+        {"username": "device-1", "nonce": _signed_nonce(), "nc": "00000002"},
+        "fallback-device",
+    )
+
+    assert valid is True
+    assert reason == ""
+    assert len(backend.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_digest_replay_uses_fallback_username_when_digest_username_missing(
+    monkeypatch, replay_settings
+):
+    backend = _ReplayBackend()
+    monkeypatch.setattr(handlers, "get_sip_state_backend", lambda: backend)
+
+    valid, reason = await handlers._validate_digest_replay(
+        {"nonce": _signed_nonce(), "nc": "00000001"},
+        "fallback-device",
+    )
+
+    assert valid is True
+    assert reason == ""
+    assert backend.calls[0][0] == "fallback-device"
