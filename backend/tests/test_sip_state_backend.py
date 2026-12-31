@@ -70,9 +70,11 @@ class TestLocalRegisterCallIdExpiry:
         now[0] = 250.0
         assert await backend.check_register_renewal("device-extend", "call-extend") is True
 
-        # The REGISTER handler refreshes the same identity after accepting a
-        # renewal, extending its TTL from the latest Expires value.
-        await backend.record_register_call_id("device-extend", "call-extend", ttl=180)
+        # The REGISTER handler atomically refreshes the matching identity
+        # after accepting a renewal, extending TTL from the latest Expires.
+        assert await backend.refresh_register_call_id(
+            "device-extend", "call-extend", ttl=180
+        ) is True
         now[0] = 429.999
         assert await backend.check_register_renewal("device-extend", "call-extend") is True
         now[0] = 430.0
