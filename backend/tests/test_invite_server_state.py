@@ -53,3 +53,20 @@ async def test_invite_server_state_retransmission_reuses_same_transaction_contex
 
     assert len(state._items) == 1
     assert state._items[key] is original
+
+
+@pytest.mark.asyncio
+async def test_find_context_selects_matching_transaction_among_shared_call_id():
+    state = InviteServerState()
+    first = _invite("z9hG4bK-one")
+    second = _invite("z9hG4bK-two")
+    await state.put(first.call_id, first, ("192.0.2.1", 5060), "UDP", None)
+    await state.put(second.call_id, second, ("192.0.2.2", 5060), "UDP", None)
+
+    selected_key, selected = await state.find_context(
+        first.call_id,
+        lambda ctx: "branch=z9hG4bK-two" in ctx.message.get_header("Via"),
+    )
+
+    assert selected_key == state.key_for_message(second)
+    assert selected.message is second
