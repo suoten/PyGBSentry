@@ -149,3 +149,43 @@ async def test_redis_restore_reconciles_early_alias_with_confirmed_forks(monkeyp
     assert len(await manager.find_by_call_id("restore-call")) == 2
     assert await manager.get_dialog("restore-call", "local-tag", "remote-a") is not None
     assert await manager.get_dialog("restore-call", "local-tag", "remote-b") is not None
+
+
+@pytest.mark.asyncio
+async def test_redis_restore_does_not_revive_stale_early_alias_after_all_forks_terminate(monkeypatch):
+    import json
+
+    manager = DialogManager()
+    manager._redis_persist = True
+    snapshots = {
+        "gb:sip:dialog:terminated-call|local-tag": {
+            "call_id": "terminated-call",
+            "from_tag": "local-tag",
+            "to_tag": "",
+            "state": "early",
+        },
+        "gb:sip:dialog:terminated-call|local-tag|remote-a": {
+            "call_id": "terminated-call",
+            "from_tag": "local-tag",
+            "to_tag": "remote-a",
+            "state": "terminated",
+        },
+    }
+
+    class FakeRedis:
+        async def scan(self, cursor, match, count):
+            if cursor == 0:
+                return 0, list(snapshots)
+            return 0, []
+
+        async def get(self, key):
+            return json.dumps(snapshots[key])
+
+        async def delete(self, key):
+            snapshots.pop(key, None)
+
+    monkeypatch.setattr(manager, "_get_redis", lambda: FakeRedis())
+    await manager.restore_from_redis()
+
+    assert await manager.find_by_call_id("terminated-call") == []
+    assert await manager.get_dialog("terminated-call", "local-tag") is None
