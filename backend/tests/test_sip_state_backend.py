@@ -336,6 +336,14 @@ class TestRedisDeviceAuthLockout:
             await asyncio.gather(*(first.record_device_auth_failure(gb_id) for _ in range(3)))
             assert await second.is_device_auth_locked(gb_id) is True
             assert await client.exists(f"{first._device_auth_failure_prefix}{gb_id}") == 0
+
+            stale_id = "34020000002000000098"
+            await client.zadd(first._device_auth_index_key, {stale_id: 0})
+            await client.set(f"{first._device_auth_lock_prefix}{stale_id}", "1", ex=60)
+            await client.zadd(f"{first._device_auth_failure_prefix}{stale_id}", {"old": 0})
+            await first.cleanup_auth_failures()
+            assert await client.exists(f"{first._device_auth_lock_prefix}{stale_id}") == 0
+            assert await client.exists(f"{first._device_auth_failure_prefix}{stale_id}") == 0
         finally:
             keys = [key async for key in client.scan_iter(match=f"{prefix}:*")]
             if keys:
