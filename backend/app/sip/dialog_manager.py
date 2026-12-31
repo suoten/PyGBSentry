@@ -435,19 +435,18 @@ class DialogManager:
                 return None
             return dialog._lock
 
-    async def next_cseq(self, call_id: str, from_tag: str, to_tag: str = "") -> int | None:
-        """Next cseq."""
-        # 持有_global_lock的同时获取dialog._lock，消除竞态窗口
+    async def next_cseq(self, call_id: str, from_tag: str, to_tag: str = "", minimum: int = 0) -> int | None:
+        """Atomically allocate the next local CSeq, optionally above a known request number."""
         key = self._key(call_id, from_tag, to_tag)
         async with self._global_lock:
             dialog = self._dialogs.get(key) or (self._dialogs.get(self._key(call_id, from_tag)) if not to_tag else None)
             if not dialog:
                 return None
             async with dialog._lock:
-                dialog.cseq += 1
+                dialog.cseq = max(int(dialog.cseq or 0), int(minimum or 0)) + 1
+                dialog.local_seq = max(int(dialog.local_seq or 0), dialog.cseq)
                 dialog.updated_at = time.time()
-                # FIX R23-SEVERE: 持久化 cseq 到 Redis，避免进程重启后 CSeq 回退
-                # FIX R24-SEVERE: 锁内捕获快照，锁外 fire-and-forget 持久化（避免 Redis I/O 阻塞 _global_lock）
+                # Capture the snapshot under lock and persist outside the global lock.
                 self._schedule_persist(self._snapshot_dialog(dialog))
                 return dialog.cseq
 
