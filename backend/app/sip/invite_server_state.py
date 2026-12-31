@@ -582,13 +582,13 @@ class InviteServerState:
                 invite = ctx.message
                 response = ctx.final_response
                 contact = invite.get_header("Contact") or invite.get_header("m") or ""
-                contact_match = re.search(r"<\\s*([^>]+?)\\s*>", contact)
+                contact_match = re.search(r"<\s*([^>]+?)\s*>", contact)
                 remote_target = contact_match.group(1).strip() if contact_match else contact.split(",", 1)[0].strip()
-                remote_target = re.split(r"\\s*;\\s*(?:expires|q)\\s*=", remote_target, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+                remote_target = re.split(r"\s*;\s*(?:expires|q)\s*=", remote_target, maxsplit=1, flags=re.IGNORECASE)[0].strip()
                 remote_from = invite.get_header("From") or ""
                 local_to = response.get_header("To") or ""
-                remote_tag = re.search(r"(?:^|;)\\s*tag=([^;\\s]+)", remote_from, re.IGNORECASE)
-                local_tag = re.search(r"(?:^|;)\\s*tag=([^;\\s]+)", local_to, re.IGNORECASE)
+                remote_tag = re.search(r"(?:^|;)\s*tag=([^;\s]+)", remote_from, re.IGNORECASE)
+                local_tag = re.search(r"(?:^|;)\s*tag=([^;\s]+)", local_to, re.IGNORECASE)
                 call_id_header = invite.get_header("Call-ID") or ""
                 if not remote_target or not remote_tag or not local_tag or not call_id_header:
                     logger.warning(f"invite_server_state: cannot build dialog BYE without Contact/tags for call_id={call_id}")
@@ -618,7 +618,7 @@ class InviteServerState:
                 )
                 record_routes = invite.get_header("Record-Route") or ""
                 if record_routes:
-                    routes = re.findall(r"<[^>]+>(?:\\s*;[^,]*)?|[^,]+", record_routes)
+                    routes = re.findall(r"<[^>]+>(?:\s*;[^,]*)?|[^,]+", record_routes)
                     routes = [route.strip() for route in reversed(routes) if route.strip()]
                     if routes:
                         bye.headers["Route"] = ", ".join(routes)
