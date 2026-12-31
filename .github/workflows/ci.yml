@@ -442,6 +442,24 @@ jobs:
           pip install -r requirements.txt
           pip install uvicorn
 
+      - name: Apply database migrations
+        env:
+          DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test
+          SECRET_KEY: test-secret-key-for-ci-smoke
+          MEDIA_SERVER_SECRET: test-media-secret
+          APP_ENV: test
+        run: alembic upgrade head
+
       - name: Start backend server
         env:
           DATABASE_TYPE: postgresql
