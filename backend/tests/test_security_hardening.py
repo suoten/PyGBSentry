@@ -146,7 +146,9 @@ class TestDeviceAuthLockout(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await _check_device_auth_locked(gb_id))
 
         await _clear_auth_failures(gb_id)
-        self.assertFalse(await _check_device_auth_locked(gb_id))
+        # A late successful REGISTER must not clear a lock created by a
+        # concurrent authentication failure after its initial lock check.
+        self.assertTrue(await _check_device_auth_locked(gb_id))
 
     async def test_lockout_expires_and_resets_failure_window(self):
         from app.sip.handlers import _record_auth_failure, _check_device_auth_locked
