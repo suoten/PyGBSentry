@@ -355,7 +355,7 @@ class SipServerTransactionManager:
             tx = self._tx.get(key)
             if not tx:
                 return
-            if tx.state == "Accepted":
+            if tx.state in ("Accepted", "Completed"):
                 tx.state = "Confirmed"
                 # GB7 收到ACK后启动Timer I（UDP下等待ACK重传超时后删除事务）
                 # Timer G/H 由 invite_server_state 管理，收到ACK时其 mark_acked 会取消重传
