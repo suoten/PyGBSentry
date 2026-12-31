@@ -247,3 +247,87 @@ def test_legacy_cancel_matching_requires_original_request_headers():
     assert cancel_matches_invite(cancel, invite) is True
     cancel.headers["To"] = "<sip:other@example.com>"
     assert cancel_matches_invite(cancel, invite) is False
+
+
+
+def _make_ack_match_fixture():
+    invite = SipMessage()
+    invite.method = "INVITE"
+    invite.uri = "sip:device@example.com"
+    invite.headers["Via"] = "SIP/2.0/UDP caller.example:5060;branch=z9hG4bK-invite-ack"
+    invite.headers["Call-ID"] = "ack-match-call"
+    invite.headers["CSeq"] = "51 INVITE"
+    invite.headers["From"] = "<sip:caller@example.com>;tag=caller-tag"
+    invite.headers["To"] = "<sip:device@example.com>"
+
+    response = SipMessage()
+    response.status_code = 200
+    response.headers["Call-ID"] = invite.get_header("Call-ID")
+    response.headers["CSeq"] = "51 INVITE"
+    response.headers["To"] = "<sip:device@example.com>;tag=callee-tag"
+
+    ack = SipMessage()
+    ack.method = "ACK"
+    ack.uri = invite.uri
+    ack.headers["Via"] = "SIP/2.0/UDP caller.example:5060;branch=z9hG4bK-ack-own-branch"
+    ack.headers["Call-ID"] = invite.get_header("Call-ID")
+    ack.headers["CSeq"] = "51 ACK"
+    ack.headers["From"] = invite.get_header("From")
+    ack.headers["To"] = response.get_header("To")
+    return invite, response, ack
+
+
+def test_2xx_ack_matches_dialog_not_its_own_via_branch():
+    from app.sip.transactions import ack_matches_invite
+
+    invite, response, ack = _make_ack_match_fixture()
+    assert ack_matches_invite(ack, invite, response) is True
+
+    ack.headers["CSeq"] = "52 ACK"
+    assert ack_matches_invite(ack, invite, response) is False
+
+
+def test_2xx_ack_rejects_wrong_dialog_tags():
+    from app.sip.transactions import ack_matches_invite
+
+    invite, response, ack = _make_ack_match_fixture()
+    ack.headers["To"] = "<sip:device@example.com>;tag=wrong-tag"
+    assert ack_matches_invite(ack, invite, response) is False
+
+    ack.headers["To"] = response.get_header("To")
+    ack.headers["From"] = "<sip:caller@example.com>;tag=wrong-caller"
+    assert ack_matches_invite(ack, invite, response) is False
+
+
+def test_non_2xx_ack_must_reuse_invite_transaction_branch():
+    from app.sip.transactions import ack_matches_invite
+
+    invite, response, ack = _make_ack_match_fixture()
+    response.status_code = 486
+    response.headers["To"] = "<sip:device@example.com>;tag=callee-tag"
+    ack.headers["Via"] = invite.get_header("Via")
+    ack.headers["To"] = response.get_header("To")
+    assert ack_matches_invite(ack, invite, response) is True
+
+    ack.headers["Via"] = "SIP/2.0/UDP caller.example:5060;branch=z9hG4bK-wrong"
+    assert ack_matches_invite(ack, invite, response) is False
+
+
+@pytest.mark.asyncio
+async def test_non_2xx_ack_confirms_completed_invite_transaction():
+    manager = SipServerTransactionManager()
+    invite = SipMessage()
+    invite.method = "INVITE"
+    invite.headers["Via"] = "SIP/2.0/UDP caller.example:5060;branch=z9hG4bK-completed"
+    invite.headers["Call-ID"] = "completed-ack-call"
+    invite.headers["CSeq"] = "8 INVITE"
+
+    tx, is_new = await manager.get_or_create(invite)
+    assert is_new is True
+    response = SipMessage()
+    response.status_code = 486
+    await manager.update_state(tx.key, response)
+    assert tx.state == "Completed"
+
+    await manager.confirm_transaction(tx.key)
+    assert tx.state == "Confirmed"
