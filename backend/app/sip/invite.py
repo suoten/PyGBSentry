@@ -140,14 +140,14 @@ def _sip_uri_target(uri: str) -> tuple[str, int, str] | None:
     if not match:
         return None
     scheme = match.group(1).lower()
-    authority = value[match.end():].split(";", 1)[0].split("?", 1)[0]
+    authority = value[match.end() :].split(";", 1)[0].split("?", 1)[0]
     host_port = authority.rsplit("@", 1)[-1]
     if host_port.startswith("["):
         closing = host_port.find("]")
         if closing < 0:
             return None
         host = host_port[1:closing]
-        suffix = host_port[closing + 1:]
+        suffix = host_port[closing + 1 :]
         port = int(suffix[1:]) if suffix.startswith(":") and suffix[1:].isdigit() else 5061 if scheme == "sips" else 5060
     else:
         host, separator, port_text = host_port.rpartition(":")
@@ -1462,14 +1462,10 @@ class SipInvite:
         request_uri = ""
         route_header = ""
         if dialog and dialog.remote_target:
-            request_uri, route_header, next_hop_uri = _dialog_route_plan(
-                dialog.remote_target, list(dialog.route_set or [])
-            )
+            request_uri, route_header, next_hop_uri = _dialog_route_plan(dialog.remote_target, list(dialog.route_set or []))
             target = _sip_uri_target(next_hop_uri) if next_hop_uri else None
             if next_hop_uri and target is None:
-                logger.warning(
-                    f"[SipInvite BYE] Unsupported dialog route target={next_hop_uri} call_id={call_id}"
-                )
+                logger.warning(f"[SipInvite BYE] Unsupported dialog route target={next_hop_uri} call_id={call_id}")
                 return False
             if target:
                 host, port, proto = target
@@ -1491,17 +1487,13 @@ class SipInvite:
             cseq = last_session_cseq + 1
         try:
             async with AsyncSessionLocal() as db:
-                result = await db.execute(
-                    select(StreamSession).where(StreamSession.call_id == call_id)
-                )
+                result = await db.execute(select(StreamSession).where(StreamSession.call_id == call_id))
                 durable_session = result.scalars().first()
                 if durable_session and cseq > int(durable_session.cseq or 0):
                     durable_session.cseq = cseq
                     await db.commit()
         except Exception as persist_err:
-            logger.warning(
-                f"[SipInvite BYE] Failed to persist CSeq before send for {call_id}: {persist_err}"
-            )
+            logger.warning(f"[SipInvite BYE] Failed to persist CSeq before send for {call_id}: {persist_err}")
             return False
 
         req = SipMessage()
@@ -3077,9 +3069,7 @@ class SipInvite:
         try:
             target = _sip_uri_target(next_hop_uri) if next_hop_uri else None
             if next_hop_uri and target is None:
-                logger.warning(
-                    f"send_session_refresh_reinvite: unsupported or invalid dialog next hop={next_hop_uri}"
-                )
+                logger.warning(f"send_session_refresh_reinvite: unsupported or invalid dialog next hop={next_hop_uri}")
                 return False
             if target:
                 host, port, proto = target
@@ -3122,10 +3112,7 @@ class SipInvite:
                     stream_session.cseq = cseq
                     await db.commit()
         except Exception as persist_err:
-            logger.warning(
-                f"send_session_refresh_reinvite: failed to persist CSeq before send "
-                f"call_id={call_id} cseq={cseq}: {persist_err}"
-            )
+            logger.warning(f"send_session_refresh_reinvite: failed to persist CSeq before send call_id={call_id} cseq={cseq}: {persist_err}")
             return False
         # FIX [memory-constraint]: branch/tag 使用 64 位密码学随机值
         branch = f"z9hG4bK{secrets.token_hex(8)}"
@@ -3192,53 +3179,33 @@ class SipInvite:
             await asyncio.wait_for(response_event.wait(), timeout=timeout)
             status = response_result["status_code"]
             if not 200 <= status < 300:
-                logger.warning(
-                    f"send_session_refresh_reinvite: peer rejected re-INVITE call_id={call_id} "
-                    f"cseq={cseq} status={status}"
-                )
+                logger.warning(f"send_session_refresh_reinvite: peer rejected re-INVITE call_id={call_id} cseq={cseq} status={status}")
                 return False
 
             contact_target = _sip_name_addr_uri(response_result["contact"])
             if contact_target:
-                updated = await dialog_manager.update_remote_target(
-                    call_id, from_tag, contact_target, to_tag
-                )
+                updated = await dialog_manager.update_remote_target(call_id, from_tag, contact_target, to_tag)
                 if not updated:
-                    logger.warning(
-                        f"send_session_refresh_reinvite: dialog disappeared while updating target "
-                        f"call_id={call_id} to_tag={to_tag}"
-                    )
+                    logger.warning(f"send_session_refresh_reinvite: dialog disappeared while updating target call_id={call_id} to_tag={to_tag}")
                     return False
 
             negotiated_header = response_result["session_expires"]
             if negotiated_header:
                 try:
-                    negotiated_expires, negotiated_refresher = parse_session_expires(
-                        negotiated_header
-                    )
+                    negotiated_expires, negotiated_refresher = parse_session_expires(negotiated_header)
                     if negotiated_expires > 0:
                         updates = {"session_expires": negotiated_expires}
                         if negotiated_refresher:
                             updates["session_refresher"] = negotiated_refresher
-                        await dialog_manager.update_session_data(
-                            call_id, from_tag, updates, to_tag
-                        )
+                        await dialog_manager.update_session_data(call_id, from_tag, updates, to_tag)
                 except Exception as negotiation_err:
-                    logger.warning(
-                        f"send_session_refresh_reinvite: invalid Session-Expires response "
-                        f"call_id={call_id}: {negotiation_err}"
-                    )
+                    logger.warning(f"send_session_refresh_reinvite: invalid Session-Expires response call_id={call_id}: {negotiation_err}")
                     return False
 
-            logger.debug(
-                f"send_session_refresh_reinvite: received {status} for call_id={call_id} cseq={cseq}"
-            )
+            logger.debug(f"send_session_refresh_reinvite: received {status} for call_id={call_id} cseq={cseq}")
             return True
         except asyncio.TimeoutError:
-            logger.warning(
-                f"send_session_refresh_reinvite: timed out waiting for re-INVITE response "
-                f"call_id={call_id} cseq={cseq}"
-            )
+            logger.warning(f"send_session_refresh_reinvite: timed out waiting for re-INVITE response call_id={call_id} cseq={cseq}")
             return False
         except Exception as e:
             logger.warning(f"send_session_refresh_reinvite: failed call_id={call_id} cseq={cseq}: {e}")
