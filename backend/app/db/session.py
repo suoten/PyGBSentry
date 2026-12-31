@@ -178,6 +178,9 @@ if is_sqlite:
 # The test suite creates a process-wide engine but may execute tests on separate
 # event loops; NullPool prevents a connection from leaking across those loops.
 if str(settings.APP_ENV).lower() == "test" and not is_sqlite:
+    # NullPool does not accept QueuePool sizing/timeout options.
+    for _pool_option in ("pool_size", "max_overflow", "pool_timeout"):
+        engine_kwargs.pop(_pool_option, None)
     engine_kwargs["poolclass"] = NullPool
 
 engine = create_async_engine(settings.SQLALCHEMY_DATABASE_URI, **engine_kwargs)
