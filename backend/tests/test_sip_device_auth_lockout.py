@@ -313,3 +313,36 @@ async def test_register_ip_failure_helper_applies_existing_blacklist_threshold(m
     await handlers._record_register_ip_auth_failure("192.0.2.11", Session(), object())
 
     assert backend.cleared == ["192.0.2.11"]
+
+
+@pytest.mark.asyncio
+async def test_register_ip_failure_helper_blacklists_when_counter_backend_fails(monkeypatch):
+    from app.sip import handlers
+
+    class BrokenBackend:
+        def __init__(self):
+            self.clear_calls = []
+
+        async def record_auth_failure(self, ip):
+            raise RuntimeError("Redis source-IP auth failure tracking is unavailable")
+
+        async def clear_auth_failure(self, ip):
+            self.clear_calls.append(ip)
+
+    class Session:
+        def __init__(self):
+            self.queries = 0
+
+        async def scalar(self, query):
+            self.queries += 1
+            return object()  # Existing entry: no DB insert is needed in this test.
+
+    backend = BrokenBackend()
+    session = Session()
+    monkeypatch.setattr(handlers, "get_sip_state_backend", lambda: backend)
+    monkeypatch.setattr(handlers, "_log_with_trace", lambda *args, **kwargs: None)
+
+    await handlers._record_register_ip_auth_failure("192.0.2.22", session, object())
+
+    assert session.queries == 1
+    assert backend.clear_calls == ["192.0.2.22"]
