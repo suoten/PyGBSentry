@@ -140,3 +140,57 @@ async def test_cancel_claim_prevents_later_invite_200_response():
     assert await state.claim_final_response(key, terminated) is True
     # The CANCEL handler and INVITE handler must not both send 487.
     assert await state.claim_final_response(key, terminated) is False
+
+
+@pytest.mark.asyncio
+async def test_non_2xx_timer_h_expiry_terminates_without_sending_bye(monkeypatch):
+    from types import SimpleNamespace
+    import app.sip.invite_server_state as invite_state_module
+
+    state = InviteServerState()
+    invite = _invite("z9hG4bK-487-timeout")
+    await state.put(invite.call_id, invite, ("192.0.2.1", 5060), "TCP", None)
+    key = state.key_for_message(invite)
+    state._items[key].final_response = SimpleNamespace(status_code=487)
+    bye_calls = []
+
+    async def no_sleep(_seconds):
+        return None
+
+    async def record_bye(call_id):
+        bye_calls.append(call_id)
+
+    monkeypatch.setattr(invite_state_module.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(state, "_send_bye_on_timeout", record_bye)
+
+    await state._timer_h_only_loop(key)
+
+    assert bye_calls == []
+    assert key not in state._items
+
+
+@pytest.mark.asyncio
+async def test_2xx_timer_h_expiry_keeps_dialog_cleanup_behavior(monkeypatch):
+    from types import SimpleNamespace
+    import app.sip.invite_server_state as invite_state_module
+
+    state = InviteServerState()
+    invite = _invite("z9hG4bK-200-timeout")
+    await state.put(invite.call_id, invite, ("192.0.2.1", 5060), "TCP", None)
+    key = state.key_for_message(invite)
+    state._items[key].final_response = SimpleNamespace(status_code=200)
+    bye_calls = []
+
+    async def no_sleep(_seconds):
+        return None
+
+    async def record_bye(call_id):
+        bye_calls.append(call_id)
+
+    monkeypatch.setattr(invite_state_module.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(state, "_send_bye_on_timeout", record_bye)
+
+    await state._timer_h_only_loop(key)
+
+    assert bye_calls == [key]
+    assert key not in state._items
