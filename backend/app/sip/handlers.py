@@ -2902,7 +2902,9 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
     from app.sip.invite_server_state import invite_server_state
 
     invite_state_key = invite_server_state.key_for_message(message)
-    await invite_server_state.put(call_id, message, addr, proto, transport)
+    put_result = await invite_server_state.put(call_id, message, addr, proto, transport)
+    if put_result is not None:
+        return
     trying = create_response(message, 100, "Trying", received_addr=addr)
     await send_response(transport, proto, addr, trying)
 
