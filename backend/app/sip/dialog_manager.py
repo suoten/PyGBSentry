@@ -242,15 +242,21 @@ class DialogManager:
             # full key per confirmed fork. Reuse the first confirmed object as
             # the early-key anchor so enumeration/capacity accounting does not
             # mistake that persisted alias for an additional dialog.
-            confirmed_by_early_key: dict[str, list[Dialog]] = {}
+            forks_by_early_key: dict[str, list[Dialog]] = {}
             for dialog in self._dialogs.values():
-                if dialog.to_tag and dialog.is_confirmed():
+                if dialog.to_tag:
                     early_key = self._key(dialog.call_id, dialog.from_tag)
-                    confirmed_by_early_key.setdefault(early_key, []).append(dialog)
-            for early_key, forks in confirmed_by_early_key.items():
-                primary = self._dialogs.get(early_key)
-                if primary is None or not primary.to_tag:
-                    self._dialogs[early_key] = forks[0]
+                    forks_by_early_key.setdefault(early_key, []).append(dialog)
+            for early_key, forks in forks_by_early_key.items():
+                active_forks = [
+                    dialog for dialog in forks if dialog.is_confirmed() and not dialog.is_terminated()
+                ]
+                if active_forks:
+                    self._dialogs[early_key] = active_forks[0]
+                else:
+                    # A stale pre-confirmation snapshot must not resurrect a
+                    # call after every persisted fork has been terminated.
+                    self._dialogs.pop(early_key, None)
 
             if restored > 0:
                 logger.info(f"Restored {restored} dialog(s) from Redis")
