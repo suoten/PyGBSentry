@@ -88,7 +88,7 @@ async def test_api_key_authenticates_when_bearer_token_is_absent(monkeypatch):
         user_id="user-id",
         tenant_id="tenant-a",
     )
-    user = SimpleNamespace(id="user-id", is_active=True, tenant_id="original-tenant")
+    user = SimpleNamespace(id="user-id", is_active=True, username="api-user", tenant_id="tenant-a")
     db = _AuthDB([_Result(all_items=[user_api_key]), _Result(first_item=user)])
     usage_session = _KeyUsageSession()
 
@@ -145,3 +145,44 @@ async def test_invalid_bearer_does_not_fall_back_to_api_key(monkeypatch):
 
     assert exc_info.value.status_code == 401
     assert db.executed == 0
+
+
+@pytest.mark.asyncio
+async def test_api_key_cannot_override_subject_user_tenant(monkeypatch):
+    raw_key = "high-entropy-test-secret"
+    api_key = f"pgs_testpref.{raw_key}"
+    user_api_key = SimpleNamespace(
+        id="key-id",
+        key_prefix="testpref",
+        hashed_key=hash_api_key(raw_key, deps.settings.SECRET_KEY),
+        is_active=True,
+        revoked_at=None,
+        expires_at=None,
+        user_id="user-id",
+        tenant_id="tenant-a",
+    )
+    user = SimpleNamespace(
+        id="user-id",
+        username="api-user",
+        is_active=True,
+        tenant_id="tenant-b",
+    )
+    db = _AuthDB([_Result(all_items=[user_api_key]), _Result(first_item=user)])
+    audits = []
+
+    async def capture_audit(*args, **kwargs):
+        audits.append(kwargs)
+
+    monkeypatch.setattr(deps, "safe_auth_audit", capture_audit)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await deps.get_current_user(
+            request=_request([(b"x-api-key", api_key.encode())]),
+            db=db,
+            token=None,
+        )
+
+    assert exc_info.value.status_code == 401
+    assert user.tenant_id == "tenant-b"
+    assert any(item.get("detail") == "tenant_mismatch" for item in audits)
+    assert db.executed == 2
