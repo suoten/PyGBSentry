@@ -543,21 +543,29 @@ class InviteServerState:
                     await self.pop(call_id)
                     return
 
-                # 检查是否已 ACK
+                # Snapshot retransmission state under the lock, but never hold
+                # the manager lock while awaiting transport I/O.
                 async with self._lock:
                     ctx = self._items.get(self._resolve_key_locked(call_id))
-                    if ctx is None or ctx.acked:
-                        return  # 已 ACK 或已移除，停止重传
-                    # 重传 2xx 响应
-                    if ctx.final_response is not None and self._sender:
+                    if ctx is None or ctx.acked or ctx.timer_h_expired:
+                        return  # 已 ACK、超时认领或已移除，停止重传
+                    response = ctx.final_response
+                    sender_available = self._sender is not None
+                    if response is not None and sender_available:
                         ctx.retransmit_count += 1
-                        try:
-                            await self._do_send(ctx.transport, ctx.proto, ctx.addr, ctx.final_response)
-                            logger.debug(
-                                f"invite_server_state retransmit 2xx: call_id={call_id} count={ctx.retransmit_count} interval={interval:.1f}s"
-                            )
-                        except Exception as e:
-                            logger.warning(f"invite_server_state retransmit send failed: {e}")
+                        retransmit_count = ctx.retransmit_count
+                        transport, proto, addr = ctx.transport, ctx.proto, ctx.addr
+                    else:
+                        retransmit_count = 0
+
+                if response is not None and sender_available:
+                    try:
+                        await self._do_send(transport, proto, addr, response)
+                        logger.debug(
+                            f"invite_server_state retransmit 2xx: call_id={call_id} count={retransmit_count} interval={interval:.1f}s"
+                        )
+                    except Exception as e:
+                        logger.warning(f"invite_server_state retransmit send failed: {e}")
 
                 # 指数退避，上限 T2
                 interval = min(interval * 2, _T2)
