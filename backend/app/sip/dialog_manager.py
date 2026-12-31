@@ -387,7 +387,7 @@ class DialogManager:
                 return dialog
 
     # W-05 acquire_dialog_lock添加全局锁保护，与其它方法一致
-    async def acquire_dialog_lock(self, call_id: str, from_tag: str) -> asyncio.Lock | None:
+    async def acquire_dialog_lock(self, call_id: str, from_tag: str, to_tag: str = "") -> asyncio.Lock | None:
         """Acquire the lock for a dialog.
 
         WARNING: There is an inherent race window between acquiring this lock
@@ -403,9 +403,9 @@ class DialogManager:
                     return
                 # ... proceed with operation
         """
-        key = self._key(call_id, from_tag)
+        key = self._key(call_id, from_tag, to_tag)
         async with self._global_lock:
-            dialog = self._dialogs.get(key)
+            dialog = self._dialogs.get(key) or (self._dialogs.get(self._key(call_id, from_tag)) if not to_tag else None)
             if not dialog:
                 return None
             return dialog._lock
@@ -426,7 +426,7 @@ class DialogManager:
                 self._schedule_persist(self._snapshot_dialog(dialog))
                 return dialog.cseq
 
-    async def update_remote_seq(self, call_id: str, from_tag: str, remote_cseq: int) -> bool:
+    async def update_remote_seq(self, call_id: str, from_tag: str, remote_cseq: int, to_tag: str = "") -> bool:
         """更新远端 CSeq 并校验单调递增（RFC 3261 §12.2.2）。
 
         P1-fix [2026-07-17]: 原代码 remote_seq 从不更新，导致：
@@ -439,7 +439,7 @@ class DialogManager:
         """
         if remote_cseq < 0:
             return False
-        key = self._key(call_id, from_tag)
+        key = self._key(call_id, from_tag, to_tag)
         async with self._global_lock:
             dialog = self._dialogs.get(key)
             if not dialog:
@@ -504,6 +504,7 @@ class DialogManager:
         expires: int,
         refresher: str,
         local_role: str = "uac",
+        to_tag: str = "",
     ) -> bool:
         """为已存在的 dialog 设置 Session Timer 参数。
 
@@ -521,7 +522,7 @@ class DialogManager:
             True — 已写入状态且 expires>0（应启动定时器）；
             False — dialog 不存在或 expires<=0（不启动定时器，GB28181 降级）。
         """
-        key = self._key(call_id, from_tag)
+        key = self._key(call_id, from_tag, to_tag)
         async with self._global_lock:
             dialog = self._dialogs.get(key)
             if not dialog:
@@ -538,9 +539,9 @@ class DialogManager:
                 self._schedule_persist(self._snapshot_dialog(dialog))
                 return expires > 0
 
-    async def update_session_refresh(self, call_id: str, from_tag: str) -> None:
+    async def update_session_refresh(self, call_id: str, from_tag: str, to_tag: str = "") -> None:
         """更新 last_refresh_at 时间戳（收到对端 re-INVITE/UPDATE 或本端刷新成功时调用）。"""
-        key = self._key(call_id, from_tag)
+        key = self._key(call_id, from_tag, to_tag)
         async with self._global_lock:
             dialog = self._dialogs.get(key)
             if not dialog:
@@ -550,7 +551,7 @@ class DialogManager:
                 dialog.updated_at = time.time()
                 self._schedule_persist(self._snapshot_dialog(dialog))
 
-    def start_session_timer(self, call_id: str, from_tag: str) -> None:
+    def start_session_timer(self, call_id: str, from_tag: str, to_tag: str = "") -> None:
         """为 dialog 启动 Session Timer 后台任务（refresher 刷新或 watchdog 超时）。
 
         必须先调用 :meth:`set_session_timer` 写入参数。任务通过项目统一的
@@ -558,7 +559,7 @@ class DialogManager:
         引用存入 ``session_data["_session_timer_task"]`` 以便 :meth:`terminate_dialog`
         取消。expires<=0 时为 no-op（GB28181 降级路径）。
         """
-        key = self._key(call_id, from_tag)
+        key = self._key(call_id, from_tag, to_tag)
         # 同步读取 session_expires 与角色（不持锁，仅判断是否需要启动）
         dialog = self._dialogs.get(key)
         if not dialog:
@@ -576,13 +577,13 @@ class DialogManager:
                 logger.warning(f"start_session_timer: failed to cancel old task for {call_id}: {_cancel_old_err}")
         # 通过 fire_and_forget 调度（带异常回调和任务名）
         task = fire_and_forget(
-            self._session_timer_task_loop(call_id, from_tag),
+            self._session_timer_task_loop(call_id, from_tag, to_tag),
             name=f"session_timer:{call_id}",
         )
         if task is not None:
             dialog.session_data["_session_timer_task"] = task
 
-    async def _session_timer_task_loop(self, call_id: str, from_tag: str) -> None:
+    async def _session_timer_task_loop(self, call_id: str, from_tag: str, to_tag: str = "") -> None:
         """Session Timer 单 dialog 守护协程。
 
         - refresher 方：在 expires/2 时调用 ``on_refresh`` 发送会话内 re-INVITE，
@@ -590,7 +591,7 @@ class DialogManager:
         - 非刷新方（watchdog）：在 expires 超时后检查 last_refresh_at 是否更新，
           未更新则调用 ``on_timeout`` 发送 BYE 释放会话。
         """
-        key = self._key(call_id, from_tag)
+        key = self._key(call_id, from_tag, to_tag)
         # 读取参数（一次性快照；若对端 re-INVITE 协商新值会通过 set_session_timer 重置任务）
         dialog = self._dialogs.get(key)
         if not dialog:
@@ -607,9 +608,9 @@ class DialogManager:
 
         try:
             if local_is_refresher:
-                await self._refresher_loop(call_id, from_tag, expires)
+                await self._refresher_loop(call_id, from_tag, expires, to_tag)
             else:
-                await self._watchdog_loop(call_id, from_tag, expires)
+                await self._watchdog_loop(call_id, from_tag, expires, to_tag)
         except asyncio.CancelledError:
             logger.debug(f"session_timer cancelled for call_id={call_id}")
             raise
@@ -617,7 +618,7 @@ class DialogManager:
             # fire_and_forget 已有 done_callback 兜底记录 ERROR，此处仅 debug
             logger.warning(f"session_timer loop error for call_id={call_id}: {e}")
 
-    async def _refresher_loop(self, call_id: str, from_tag: str, expires: int) -> None:
+    async def _refresher_loop(self, call_id: str, from_tag: str, expires: int, to_tag: str = "") -> None:
         """刷新方循环：expires/2 间隔发送 re-INVITE 保活。"""
         # 防御性上限：单 dialog 最多刷新 100000 次（约 1800s/2 * 100000 ≈ 5 年）
         max_iterations = 100000
@@ -625,7 +626,7 @@ class DialogManager:
             # expires/2 触发刷新（RFC 4028 §7）
             await asyncio.sleep(max(float(expires) / 2.0, 1.0))
             # 重新读取最新状态（dialog 可能已被 terminate）
-            dialog = await self.get_dialog(call_id, from_tag)
+            dialog = await self.get_dialog(call_id, from_tag, to_tag)
             if dialog is None or dialog.is_terminated():
                 return
             # 调用刷新回调（发送会话内 re-INVITE）
@@ -638,7 +639,7 @@ class DialogManager:
                 logger.warning(f"session_timer refresh callback error for {call_id}: {refresh_err}")
                 ok = False
             if ok:
-                await self.update_session_refresh(call_id, from_tag)
+                await self.update_session_refresh(call_id, from_tag, to_tag)
                 logger.debug(f"session_timer refresh ok for {call_id}")
             else:
                 # 刷新失败 → 触发超时（发 BYE）
@@ -648,16 +649,16 @@ class DialogManager:
                         await self._on_session_timeout(call_id, from_tag, dialog)
                     except Exception as timeout_err:
                         logger.warning(f"session_timer timeout callback error after refresh-fail for {call_id}: {timeout_err}")
-                await self.terminate_dialog(call_id, from_tag)
+                await self.terminate_dialog(call_id, from_tag, to_tag)
                 return
         logger.warning(f"session_timer refresher_loop hit max_iterations for {call_id}")
 
-    async def _watchdog_loop(self, call_id: str, from_tag: str, expires: int) -> None:
+    async def _watchdog_loop(self, call_id: str, from_tag: str, expires: int, to_tag: str = "") -> None:
         """看门狗循环：expires 超时未收到刷新则发 BYE。"""
         # 最多 100000 次超时检查（实际 1 次超时即终止）
         for _ in range(100000):
             await asyncio.sleep(max(float(expires), 1.0))
-            dialog = await self.get_dialog(call_id, from_tag)
+            dialog = await self.get_dialog(call_id, from_tag, to_tag)
             if dialog is None or dialog.is_terminated():
                 return
             last_refresh = float(dialog.session_data.get("last_refresh_at", 0.0) or 0.0)
@@ -673,7 +674,7 @@ class DialogManager:
                         await self._on_session_timeout(call_id, from_tag, dialog)
                     except Exception as timeout_err:
                         logger.warning(f"session_timer timeout callback error for {call_id}: {timeout_err}")
-                await self.terminate_dialog(call_id, from_tag)
+                await self.terminate_dialog(call_id, from_tag, to_tag)
                 return
 
     async def terminate_dialogs_by_device(self, gb_id: str) -> list[Dialog]:
