@@ -222,7 +222,7 @@ async def get_current_user(
     # headers are intentionally ignored because they are client-controlled unless
     # a separately configured trusted-proxy layer has normalized the ASGI client.
     try:
-        allowed_ips = json.loads(matched.allowed_ips or "[]")
+        allowed_ips = json.loads(getattr(matched, "allowed_ips", None) or "[]")
         if not isinstance(allowed_ips, list):
             raise ValueError("allowed_ips must be a JSON list")
         allowed_ips = [str(value).strip() for value in allowed_ips if str(value).strip()]
@@ -265,7 +265,7 @@ async def get_current_user(
         raise credentials_exception
 
     try:
-        scopes = json.loads(matched.scopes or "[]")
+        scopes = json.loads(getattr(matched, "scopes", None) or "[]")
         if not isinstance(scopes, list) or any(not isinstance(scope, str) for scope in scopes):
             raise ValueError("scopes must be a JSON string list")
         scopes = sorted({scope.strip().lower() for scope in scopes if scope.strip()})
