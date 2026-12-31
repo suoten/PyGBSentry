@@ -13,7 +13,8 @@ FIX [2026-07-13]: 此文件此前缺失，导致 SIP_STATE_BACKEND=redis 时：
   - SSRC 等待/通知：用 Redis List + BLPOP 实现跨进程事件通知（单等待者模式）
   - INVITE 速率限制：用 Sorted Set + Lua 脚本实现原子滑动窗口
   - nonce/nc 防重放：用 Redis key + Lua 脚本实现原子比较-设置
-  - 鉴权失败记录：用 Sorted Set（score=时间戳）+ 自动 TTL 过期
+  - 鉴权失败记录：用 Sorted Set + 全局索引限制来源 IP 数量，并通过 Lua 原子更新
+  - 设备 Digest 锁定：用 Sorted Set + TTL 锁键 + 全局索引实现跨节点失败计数和锁定
   - 注册 call_id：用 Redis key + TTL 实现跨节点注册续约检测
 
 容错策略（fail-open）：
