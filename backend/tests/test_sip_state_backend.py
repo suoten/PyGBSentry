@@ -102,13 +102,14 @@ class TestRedisAuthFailureCleanup:
                     return removed
                 assert script == _LUA_CLEANUP_AUTH_FAILURE_KEY
                 assert numkeys == 2
-                key, index_key, cutoff, ip = args
+                key, index_key, cutoff, ip, prefix, max_size, key_ttl = args
                 cutoff = float(cutoff)
                 self.eval_calls.append((script, key))
                 expired = [item for item in self.data.get(key, []) if item[0] <= cutoff]
                 remaining = [item for item in self.data.get(key, []) if item[0] > cutoff]
                 if remaining:
                     self.data[key] = remaining
+                    self.index[ip] = max(item[0] for item in remaining)
                 else:
                     self.data.pop(key, None)
                     self.index.pop(ip, None)
@@ -262,6 +263,16 @@ class TestRedisAuthFailureLuaIntegration:
             assert await backend.cleanup_auth_failures() == 1
             assert await client.exists(f"{backend._auth_failure_prefix}{stale_ip}") == 0
             assert await client.zrange(backend._auth_failure_index_key, 0, -1) == ["192.0.2.2"]
+
+            # A live key created before the global index existed is backfilled
+            # and included in the configured capacity during periodic cleanup.
+            legacy_ip = "192.0.2.88"
+            await client.zadd(f"{backend._auth_failure_prefix}{legacy_ip}", {"legacy": 900.0})
+            assert await backend.cleanup_auth_failures() == 0
+            assert set(await client.zrange(backend._auth_failure_index_key, 0, -1)) == {
+                "192.0.2.2",
+                legacy_ip,
+            }
 
             concurrent_counts = await asyncio.gather(
                 *(backend.record_auth_failure("192.0.2.4") for _ in range(25))
