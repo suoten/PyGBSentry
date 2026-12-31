@@ -564,7 +564,7 @@ jobs:
           APP_ENV: test
         run: alembic upgrade head
 
-      - name: Start backend server
+      - name: Start backend and run smoke tests
         env:
           DATABASE_TYPE: postgresql
           DATABASE_HOST: localhost
@@ -580,6 +580,7 @@ jobs:
           REDIS_HOST: localhost
           REDIS_PASSWORD: ""
           SECRET_KEY: test-secret-key-for-ci-smoke
+          FIELD_ENCRYPTION_KEY: test-field-encryption-key-for-ci
           MEDIA_SERVER_SECRET: test-media-secret
           APP_ENV: test
           SIP_IP: 0.0.0.0
@@ -587,23 +588,42 @@ jobs:
           BACKEND_PUBLIC_PORT: 8000
           SIP_DEFAULT_PASSWORD: test123
           ENABLE_OPENAPI_DOCS: "true"
+          EMBEDDED_ZLM_ENABLED: "false"
+          ENSURE_EMBEDDED_MEDIA_NODE_ON_STARTUP: "false"
+          GB28181_AUTO_ENSURE_EMBEDDED_MEDIA_NODE: "false"
+          MEDIA_SERVER_RTC_PORT: 18000
         run: |
-          uvicorn app.main:app --host 0.0.0.0 --port 8000 &
-          echo $! > server.pid
-          sleep 10
+          set -euo pipefail
+          uvicorn app.main:app --host 0.0.0.0 --port 8000 > /tmp/pygbsentry-uvicorn.log 2>&1 &
+          server_pid=$!
+          cleanup() {
+            kill "$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
 
-      - name: Run smoke test
-        # The E2E service database is explicitly aligned with DATABASE_NAME above.
-        run: |
-          cd ..
-          python scripts/smoke_test.py --host localhost --port 8000 --timeout 30
+          ready=0
+          for attempt in $(seq 1 45); do
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              cat /tmp/pygbsentry-uvicorn.log
+              echo "Backend process exited before becoming ready"
+              exit 1
+            fi
+            if curl --fail --silent http://127.0.0.1:8000/api/v1/health/ >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
 
-      - name: Stop backend server
-        if: always()
-        run: |
-          if [ -f server.pid ]; then
-            kill $(cat server.pid) || true
+          if [ "$ready" -ne 1 ]; then
+            cat /tmp/pygbsentry-uvicorn.log
+            echo "Backend did not become ready within 45 seconds"
+            exit 1
           fi
+
+          cd ..
+          python scripts/smoke_test.py --host 127.0.0.1 --port 8000 --timeout 5
 
   docker:
     needs: [lint, test, migration, frontend-test]
