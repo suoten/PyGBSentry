@@ -195,25 +195,41 @@ class LocalSipStateBackend:
             self._auth_failure_tracker.pop(str(ip or ""), None)
 
     async def cleanup_auth_failures(self) -> int:
-        """FIX-LEAK: 定期清理过期的鉴权失败记录，防止 _auth_failure_tracker 字典无限增长。
-        返回被清理的 IP 条目数。"""
+        """Remove expired source-IP and device-auth failure state without clearing active locks."""
+        cleaned = 0
         now = time.time()
         async with self._auth_failure_lock:
             expired_keys: list[str] = []
-            empty_keys: list[str] = []
             for ip_key, timestamps in self._auth_failure_tracker.items():
-                if not timestamps:
-                    empty_keys.append(ip_key)
-                    continue
-                # 仅保留 TTL 内的失败记录
-                fresh = [t for t in timestamps if now - t < self._auth_failure_ttl]
+                fresh = [stamp for stamp in timestamps if now - stamp < self._auth_failure_ttl]
                 if fresh:
                     self._auth_failure_tracker[ip_key] = fresh
                 else:
                     expired_keys.append(ip_key)
-            for k in expired_keys + empty_keys:
-                self._auth_failure_tracker.pop(k, None)
-            return len(expired_keys) + len(empty_keys)
+            for key in expired_keys:
+                self._auth_failure_tracker.pop(key, None)
+            cleaned += len(expired_keys)
+
+        # Device lock timestamps use monotonic time, independently of wall-clock
+        # source-IP failure timestamps. Never expire an active lock here.
+        device_now = time.monotonic()
+        async with self._device_auth_lock:
+            for device_id, locked_until in list(self._device_auth_locked.items()):
+                if device_now >= locked_until:
+                    self._device_auth_locked.pop(device_id, None)
+                    self._device_auth_failures.pop(device_id, None)
+                    cleaned += 1
+
+            for device_id, timestamps in list(self._device_auth_failures.items()):
+                if device_id in self._device_auth_locked:
+                    continue
+                fresh = [stamp for stamp in timestamps if device_now - stamp < self._device_auth_window]
+                if fresh:
+                    self._device_auth_failures[device_id] = fresh
+                else:
+                    self._device_auth_failures.pop(device_id, None)
+                    cleaned += 1
+        return cleaned
 
     async def record_device_auth_failure(self, gb_id: str) -> int:
         """Record a known device's digest failure and apply its sliding-window lockout."""
