@@ -313,7 +313,6 @@ jobs:
           PY
 
       - name: Rollback last migration (downgrade -1)
-        continue-on-error: true  # FIX: 部分存量迁移无 downgrade 实现，PG 链路待排查，降咨询
         env:
           DATABASE_TYPE: postgresql
           DATABASE_HOST: localhost
@@ -333,7 +332,6 @@ jobs:
           alembic downgrade -1
 
       - name: Re-apply migrations (upgrade head)
-        continue-on-error: true  # FIX: 依赖上一步 downgrade 结果，随之降咨询
         env:
           DATABASE_TYPE: postgresql
           DATABASE_HOST: localhost
