@@ -26,7 +26,9 @@ from __future__ import annotations
 
 import asyncio
 import re
+import socket
 import time
+from urllib.parse import urlsplit
 from typing import Any, Callable, Optional, Tuple
 
 from loguru import logger
@@ -614,18 +616,61 @@ class InviteServerState:
                 via_proto = "TLS" if transport_proto == "TLS" else transport_proto
                 bye.headers["Via"] = f"SIP/2.0/{via_proto} {settings.SIP_DOMAIN}:{settings.SIP_PORT};branch=z9hG4bK{secrets.token_hex(12)}"
                 record_routes = invite.get_header("Record-Route") or ""
+                routes = []
                 if record_routes:
                     routes = re.findall(r"<[^>]+>(?:\s*;[^,]*)?|[^,]+", record_routes)
-                    routes = [route.strip() for route in routes if route.strip()]
-                    if routes:
-                        bye.headers["Route"] = ", ".join(routes)
+                    routes = [route.strip() for route in reversed(routes) if route.strip()]
+
+                def _route_uri(value: str) -> str:
+                    match = re.search(r"<\s*([^>]+?)\s*>", value)
+                    return match.group(1).strip() if match else value.strip()
+
+                request_uri = remote_target
+                route_headers = list(routes)
+                if routes:
+                    first_route_uri = _route_uri(routes[0])
+                    if not re.search(r"(?:^|;)\s*lr(?:[;=]|$)", first_route_uri.split("?", 1)[0], re.IGNORECASE):
+                        request_uri = first_route_uri
+                        route_headers = [*routes[1:], f"<{remote_target}>"]
+                    bye.headers["Route"] = ", ".join(route_headers)
+                bye.uri = request_uri
+
+                next_hop = _route_uri(routes[0]) if routes else remote_target
+                parsed_hop = urlsplit(next_hop)
+                if parsed_hop.scheme.lower() not in ("sip", "sips") or not parsed_hop.hostname:
+                    logger.warning(f"invite_server_state: invalid BYE next hop for call_id={call_id}")
+                    return
+                next_port = parsed_hop.port or (5061 if parsed_hop.scheme.lower() == "sips" else 5060)
+                transport_proto = (ctx.proto or "UDP").upper()
+                if transport_proto == "UDP":
+                    loop = asyncio.get_running_loop()
+                    addresses = await loop.getaddrinfo(parsed_hop.hostname, next_port, type=socket.SOCK_DGRAM)
+                    if not addresses:
+                        logger.warning(f"invite_server_state: unable to resolve BYE next hop for call_id={call_id}")
+                        return
+                    dest_addr = addresses[0][4][:2]
+                elif transport_proto == "TCP":
+                    # An accepted TCP stream is safe to reuse only when the
+                    # dialog next hop is the peer that owns that connection.
+                    try:
+                        hop_ip = socket.gethostbyname(parsed_hop.hostname)
+                    except OSError:
+                        logger.warning(f"invite_server_state: unable to resolve TCP BYE next hop for call_id={call_id}")
+                        return
+                    if (hop_ip, next_port) != (ctx.addr[0], ctx.addr[1]):
+                        logger.warning(f"invite_server_state: refusing BYE over unrelated TCP connection for call_id={call_id}")
+                        return
+                    dest_addr = ctx.addr
+                else:
+                    logger.warning(f"invite_server_state: unsupported BYE transport {transport_proto}")
+                    return
                 bye.headers["Max-Forwards"] = "70"
             except Exception as e:
                 logger.warning(f"invite_server_state: failed to build BYE for call_id={call_id}: {e}")
                 return
 
         try:
-            await self._do_send(ctx.transport, ctx.proto, ctx.addr, bye)
+            await self._do_send(ctx.transport, ctx.proto, dest_addr, bye)
             logger.info(f"invite_server_state: sent BYE for call_id={call_id} (Timer H timeout)")
         except Exception as e:
             logger.warning(f"invite_server_state: failed to send BYE for call_id={call_id}: {e}")
