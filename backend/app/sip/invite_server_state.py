@@ -333,8 +333,9 @@ class InviteServerState:
         - 已发最终响应（final_response 非 None）：重传最终响应
         返回值：
         - "retransmitted_final" — 已重传最终响应，调用方不应重新处理
-        - "retransmitted_487"   — 已重传 487，调用方不应重新处理
-        - None                  — 已存入新上下文，调用方应正常处理
+        - "retransmitted_487" — 已重传 487，调用方不应重新处理
+        - "retransmitted_processing" — 原请求仍在处理，调用方不应重复处理
+        - None — 已存入新上下文，调用方应正常处理
         """
         if not call_id:
             return None
@@ -406,7 +407,7 @@ class InviteServerState:
         """
         async with self._lock:
             ctx = self._items.get(self._resolve_key_locked(call_id))
-            if ctx is None or ctx.cancelled:
+            if ctx is None or ctx.cancelled or ctx.acked or ctx.final_response is not None:
                 return None
             ctx.cancelled = True
             return ctx
