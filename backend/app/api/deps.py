@@ -179,7 +179,20 @@ async def get_current_user(
         except HTTPException:
             raise
         except (ValueError, TypeError, AttributeError) as exc:
-            logger.warning("API Key validation error: {}", exc)
+            logger.warning("API Key expiry validation failed for key {}: {}", matched.id, exc)
+            await safe_auth_audit(
+                db,
+                module="auth",
+                action="api_key_auth",
+                source="api_key",
+                operator="unknown",
+                result="failed",
+                tenant_id=(matched.tenant_id or "default").strip() or "default",
+                status_code=401,
+                detail="invalid_expiry",
+                extra_summary=f"key_id={matched.id}; key_prefix={matched.key_prefix}",
+            )
+            raise credentials_exception
 
     user_stmt = select(User).where(User.id == matched.user_id)
     user_result = await db.execute(user_stmt)
