@@ -714,11 +714,7 @@ class DialogManager:
                 if dialog is target:
                     self._dialogs.pop(key, None)
 
-        expired = [
-            dialog
-            for dialog in unique.values()
-            if dialog.is_terminated() or (now - dialog.updated_at) > self._ttl_seconds
-        ]
+        expired = [dialog for dialog in unique.values() if dialog.is_terminated() or (now - dialog.updated_at) > self._ttl_seconds]
         for dialog in expired:
             remove_dialog(dialog)
 
