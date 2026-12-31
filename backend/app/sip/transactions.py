@@ -82,6 +82,47 @@ def tx_key_from_response(msg: SipMessage) -> str:
     return f"{call_id}|{seq}|{method}|{sent_by}|{branch}"
 
 
+def cancel_matches_invite(cancel: SipMessage, invite: SipMessage) -> bool:
+    """Return whether a CANCEL belongs to the supplied INVITE transaction."""
+    if not cancel or not invite or cancel.method != "CANCEL" or invite.method != "INVITE":
+        return False
+
+    cancel_call_id = cancel.get_header("Call-ID") or cancel.get_header("i") or ""
+    invite_call_id = invite.get_header("Call-ID") or invite.get_header("i") or ""
+    if not cancel_call_id or cancel_call_id != invite_call_id:
+        return False
+
+    cancel_seq, cancel_method = _extract_cseq_parts(cancel.get_header("CSeq") or "")
+    invite_seq, invite_method = _extract_cseq_parts(invite.get_header("CSeq") or "")
+    if not cancel_seq or cancel_seq != invite_seq or cancel_method != "CANCEL" or invite_method != "INVITE":
+        return False
+
+    cancel_via = cancel.get_header("Via") or cancel.get_header("v") or ""
+    invite_via = invite.get_header("Via") or invite.get_header("v") or ""
+    cancel_branch = _extract_via_branch(cancel_via)
+    invite_branch = _extract_via_branch(invite_via)
+    cancel_sent_by = _extract_via_sent_by(cancel_via)
+    invite_sent_by = _extract_via_sent_by(invite_via)
+
+    if cancel_branch or invite_branch:
+        return bool(
+            cancel_branch
+            and invite_branch
+            and cancel_branch == invite_branch
+            and cancel_sent_by
+            and cancel_sent_by == invite_sent_by
+        )
+
+    # Legacy RFC 2543 matching when the magic-cookie branch is absent.
+    return bool(
+        cancel_sent_by
+        and cancel_sent_by == invite_sent_by
+        and (cancel.uri or "") == (invite.uri or "")
+        and (cancel.get_header("From") or "") == (invite.get_header("From") or "")
+        and (cancel.get_header("To") or "") == (invite.get_header("To") or "")
+    )
+
+
 @dataclass
 class SipServerTransaction:
     key: str
