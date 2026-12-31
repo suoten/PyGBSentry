@@ -595,6 +595,8 @@ class RedisSipStateBackend:
                 self._device_auth_failure_prefix,
                 self._device_auth_lock_prefix,
                 str(time.time() - self._device_auth_window),
+                str(time.time()),
+                str(self._device_auth_index_ttl),
             )
             cleaned += int(removed_devices or 0)
             async for key in client.scan_iter(match=f"{self._auth_failure_prefix}*", count=200):
