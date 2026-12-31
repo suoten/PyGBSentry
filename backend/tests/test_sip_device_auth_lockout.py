@@ -197,3 +197,29 @@ async def test_local_concurrent_success_clear_and_failures_preserve_lockout_inva
             assert failures == []
         else:
             assert len(failures) < backend._device_auth_max_attempts
+
+
+@pytest.mark.asyncio
+async def test_redis_clear_failure_raises_when_client_is_unavailable(monkeypatch):
+    from app.sip.state_backend_redis import RedisSipStateBackend
+
+    backend = RedisSipStateBackend()
+    monkeypatch.setattr(backend, "_get_client", lambda: None)
+
+    with pytest.raises(RuntimeError, match="unavailable while clearing"):
+        await backend.clear_device_auth_failures("device-1")
+
+
+@pytest.mark.asyncio
+async def test_redis_clear_failure_raises_when_eval_fails(monkeypatch):
+    from app.sip.state_backend_redis import RedisSipStateBackend
+
+    class BrokenRedis:
+        async def eval(self, *args):
+            raise ConnectionError("redis disconnected")
+
+    backend = RedisSipStateBackend()
+    monkeypatch.setattr(backend, "_get_client", lambda: BrokenRedis())
+
+    with pytest.raises(RuntimeError, match="failure cleanup is unavailable"):
+        await backend.clear_device_auth_failures("device-1")
