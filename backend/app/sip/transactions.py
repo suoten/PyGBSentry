@@ -13,6 +13,7 @@ from app.core.async_utils import fire_and_forget  # P0-16: 安全的火-忘任�
 
 _VIA_BRANCH_RE = re.compile(r"(?:^|;)\s*branch=([^;]+)", re.IGNORECASE)
 _VIA_TRANSPORT_RE = re.compile(r"^\s*SIP/2\.0/([A-Za-z]+)\s+", re.IGNORECASE)
+_VIA_SENT_BY_RE = re.compile(r"^\s*SIP/2\.0/[A-Za-z]+\s+([^;,\s]+)", re.IGNORECASE)
 _VIA_BRANCH_KV_RE = re.compile(r"((?:^|;)\s*branch=)([^;]+)", re.IGNORECASE)
 
 
@@ -28,6 +29,13 @@ def _extract_via_transport(via_value: str) -> str:
         return ""
     m = _VIA_TRANSPORT_RE.search(via_value)
     return (m.group(1) or "").strip().upper() if m else ""
+
+
+def _extract_via_sent_by(via_value: str) -> str:
+    if not via_value:
+        return ""
+    match = _VIA_SENT_BY_RE.search(via_value)
+    return (match.group(1) or "").strip().lower() if match else ""
 
 
 def _replace_via_branch(via_value: str, new_branch: str) -> str:
@@ -54,29 +62,24 @@ def _extract_cseq_parts(cseq_value: str) -> tuple[int, str]:
 def tx_key_from_request(msg: SipMessage) -> str:
     via = msg.get_header("Via") or msg.get_header("v") or ""
     branch = _extract_via_branch(via)
+    sent_by = _extract_via_sent_by(via)
     call_id = msg.get_header("Call-ID") or msg.get_header("i") or ""
     cseq = msg.get_header("CSeq") or ""
     seq, method = _extract_cseq_parts(cseq)
-    # ACK is a separate transaction, even if it has the same branch as the INVITE.
+    # ACK is not passed through the server transaction manager by the SIP server.
     if msg.method == "ACK":
         method = "ACK"
-    base = f"{call_id}|{seq}|{method}|{branch}"
-    if not branch:
-        base = f"{call_id}|{seq}|{method}|{msg.method or ''}"
-    return base
+    return f"{call_id}|{seq}|{method}|{sent_by}|{branch}"
 
 
 def tx_key_from_response(msg: SipMessage) -> str:
     via = msg.get_header("Via") or msg.get_header("v") or ""
     branch = _extract_via_branch(via)
+    sent_by = _extract_via_sent_by(via)
     call_id = msg.get_header("Call-ID") or msg.get_header("i") or ""
     cseq = msg.get_header("CSeq") or ""
     seq, method = _extract_cseq_parts(cseq)
-    base = f"{call_id}|{seq}|{method}|{branch}"
-    if not branch:
-        base = f"{call_id}|{seq}|{method}"
-    return base
-
+    return f"{call_id}|{seq}|{method}|{sent_by}|{branch}"
 
 @dataclass
 class SipServerTransaction:
