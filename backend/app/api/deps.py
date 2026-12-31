@@ -329,11 +329,56 @@ async def get_current_active_user(
     return current_user
 
 
+async def _enforce_api_key_scope(
+    request: Request,
+    current_user: User,
+    db: AsyncSession,
+    required_permission: str | None,
+) -> None:
+    """Apply API-key scope ceilings to both fine-grained and legacy guards.
+
+    Legacy role-only and superuser-only guards do not declare a permission code.
+    A restricted key cannot safely be mapped to those guards, so require an
+    explicit wildcard. Empty scopes preserve the historical unrestricted mode.
+    """
+    if getattr(request.state, "auth_method", None) != "api_key":
+        return
+
+    scopes = getattr(request.state, "api_key_scopes", [])
+    if not scopes or "*" in scopes:
+        return
+
+    allowed = required_permission is not None and required_permission in scopes
+    if allowed:
+        return
+
+    tid = (current_user.tenant_id or "default").strip() or "default"
+    required = required_permission or "* (legacy role/superuser guard)"
+    await safe_auth_audit(
+        db,
+        module="auth",
+        action="api_key_scope_denied",
+        source="api_key",
+        operator=current_user.username or "unknown",
+        result="failed",
+        tenant_id=tid,
+        status_code=403,
+        detail="scope_denied",
+        extra_summary=(f"key_id={getattr(request.state, 'api_key_id', 'unknown')}; required={required}; scopes={','.join(scopes)}"),
+    )
+    raise HTTPException(
+        status_code=403,
+        detail="API key scope does not grant this permission",
+    )
+
+
 async def get_current_active_superuser(
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """Return the current user if they are a superuser, else raise 403."""
+    await _enforce_api_key_scope(request, current_user, db, None)
     if not current_user.is_superuser:
         tid = (current_user.tenant_id or "default").strip() or "default"
         r = (current_user.role or "").strip()
@@ -363,6 +408,7 @@ def require_roles(allowed_roles: list[str]):
         db: AsyncSession = Depends(get_db),
     ) -> User:
         """Internal helper:  checker."""
+        await _enforce_api_key_scope(request, current_user, db, None)
         if current_user.is_superuser:
             return current_user
         role = (current_user.role or "").lower()
@@ -414,26 +460,7 @@ def require_permission(permission: str):
         db: AsyncSession = Depends(get_db),
     ) -> User:
         """Internal helper:  checker."""
-        # API-key scopes are an additional ceiling over the user's RBAC grants.
-        # Empty scopes retain legacy unrestricted behavior; non-empty scopes must
-        # explicitly include this permission or the wildcard.
-        if getattr(request.state, "auth_method", None) == "api_key":
-            api_key_scopes = getattr(request.state, "api_key_scopes", [])
-            if api_key_scopes and "*" not in api_key_scopes and required not in api_key_scopes:
-                tid = (current_user.tenant_id or "default").strip() or "default"
-                await safe_auth_audit(
-                    db,
-                    module="auth",
-                    action="api_key_scope_denied",
-                    source="api_key",
-                    operator=current_user.username or "unknown",
-                    result="failed",
-                    tenant_id=tid,
-                    status_code=403,
-                    detail="scope_denied",
-                    extra_summary=f"key_id={getattr(request.state, 'api_key_id', 'unknown')}; required={required}; scopes={','.join(api_key_scopes)}",
-                )
-                raise HTTPException(status_code=403, detail="API key scope does not grant this permission")
+        await _enforce_api_key_scope(request, current_user, db, required)
 
         if current_user.is_superuser:
             return current_user
