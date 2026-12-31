@@ -122,3 +122,23 @@ async def test_local_lockout_threshold_is_atomic_under_concurrency(monkeypatch):
 
     assert max(counts) == 5
     assert await backend.is_device_auth_locked("device-concurrent") is True
+
+
+@pytest.mark.asyncio
+async def test_local_capacity_eviction_never_removes_active_lock(monkeypatch):
+    from app.sip import state_backend
+
+    backend = state_backend.LocalSipStateBackend()
+    backend._device_auth_max_attempts = 1
+    backend._device_auth_window = 60
+    backend._device_auth_lock_duration = 30
+    backend._device_auth_max_size = 1
+    monkeypatch.setattr(state_backend.time, "monotonic", lambda: 3000.0)
+
+    await backend.record_device_auth_failure("locked-device")
+    assert await backend.is_device_auth_locked("locked-device") is True
+
+    await backend.record_device_auth_failure("new-device")
+
+    assert await backend.is_device_auth_locked("locked-device") is True
+    assert len(backend._device_auth_failures) == 2  # soft cap yields to active lock safety
