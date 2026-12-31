@@ -619,7 +619,7 @@ class InviteServerState:
                 record_routes = invite.get_header("Record-Route") or ""
                 if record_routes:
                     routes = re.findall(r"<[^>]+>(?:\s*;[^,]*)?|[^,]+", record_routes)
-                    routes = [route.strip() for route in reversed(routes) if route.strip()]
+                    routes = [route.strip() for route in routes if route.strip()]
                     if routes:
                         bye.headers["Route"] = ", ".join(routes)
                 bye.headers["Max-Forwards"] = "70"
