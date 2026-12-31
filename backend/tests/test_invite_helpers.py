@@ -352,7 +352,7 @@ class TestByeResponseMatching:
     def test_accepts_horizontal_whitespace_in_cseq(self):
         from app.sip.invite import _bye_response_matches
 
-        request = self._message("fork-call", "12\\tBYE", "local-a", "remote-a")
+        request = self._message("fork-call", "12\tBYE", "local-a", "remote-a")
         response = self._message("fork-call", "12 BYE", "local-a", "remote-a")
         assert _bye_response_matches(request, response)
 
