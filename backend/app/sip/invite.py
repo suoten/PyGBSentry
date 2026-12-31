@@ -1489,6 +1489,20 @@ class SipInvite:
         if cseq is None:
             # Compatibility for sessions whose in-memory Dialog has not been restored.
             cseq = last_session_cseq + 1
+        try:
+            async with AsyncSessionLocal() as db:
+                result = await db.execute(
+                    select(StreamSession).where(StreamSession.call_id == call_id)
+                )
+                durable_session = result.scalars().first()
+                if durable_session and cseq > int(durable_session.cseq or 0):
+                    durable_session.cseq = cseq
+                    await db.commit()
+        except Exception as persist_err:
+            logger.warning(
+                f"[SipInvite BYE] Failed to persist CSeq before send for {call_id}: {persist_err}"
+            )
+            return False
 
         req = SipMessage()
         req.method = "BYE"
