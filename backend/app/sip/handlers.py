@@ -1821,16 +1821,21 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
         if register_call_id and expires_int > 0:
             try:
                 backend = get_sip_state_backend()
-                if hasattr(backend, "check_register_renewal"):
+                if hasattr(backend, "refresh_register_call_id"):
+                    # Compare the Call-ID and extend its TTL atomically. A
+                    # concurrent deregistration must not be undone by a stale
+                    # renewal request that passed a separate GET/check earlier.
+                    is_renewal = await backend.refresh_register_call_id(
+                        gb_id, register_call_id, ttl=expires_int + 60
+                    )
+                elif hasattr(backend, "check_register_renewal"):
+                    # Compatibility path for third-party state backends.
                     is_renewal = await backend.check_register_renewal(gb_id, register_call_id)
-                    if is_renewal:
-                        # Refresh the renewal identity TTL on every successful
-                        # renewal; otherwise a long-lived registration expires
-                        # from the fast-path cache based on its first REGISTER.
-                        if hasattr(backend, "record_register_call_id"):
-                            await backend.record_register_call_id(
-                                gb_id, register_call_id, ttl=expires_int + 60
-                            )
+                    if is_renewal and hasattr(backend, "record_register_call_id"):
+                        await backend.record_register_call_id(
+                            gb_id, register_call_id, ttl=expires_int + 60
+                        )
+                if is_renewal:
                         if platform and platform.enable:
                             try:
                                 async with AsyncSessionLocal() as renew_session:
