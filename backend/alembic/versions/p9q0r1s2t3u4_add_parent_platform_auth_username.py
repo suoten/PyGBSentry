@@ -42,5 +42,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if _column_exists("parent_platforms", "auth_username"):
-        op.drop_column("parent_platforms", "auth_username")
+    # This migration adopts a column that may already have been created by the
+    # legacy schema upgrader. We cannot distinguish that pre-existing column
+    # from one created above, so dropping it could destroy stored SIP
+    # authentication usernames on installations that already had the field.
+    # Keep the column during downgrade; the upgrade remains safe to re-apply.
+    pass
