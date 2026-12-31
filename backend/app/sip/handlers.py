@@ -821,7 +821,9 @@ def _format_auth_failure_diag(
 ) -> str:
     """Format useful REGISTER failure diagnostics without logging credentials or digests."""
     def safe(value: object) -> str:
-        return re.sub(r"[\x00-\x1f\x7f]+", "_", str(value or ""))[:128]
+        if value is None:
+            return ""
+        return re.sub(r"[\x00-\x1f\x7f]+", "_", str(value))[:128]
 
     return (
         f"auth.username={safe(auth_params.get('username'))!r}, "
