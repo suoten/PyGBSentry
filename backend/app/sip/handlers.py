@@ -3993,10 +3993,15 @@ async def handle_ack(message: SipMessage, addr: tuple, proto: str, transport):
     if stats:
         _sip_debug_log("invite_ack_received", message, stats)
 
-    try:
-        await server_tx_manager.confirm_transaction(tx_key)
-    except Exception as tx_err:
-        logger.warning(f"confirm_transaction failed in handle_ack (call_id={call_id}): {tx_err}")
+    final_status = int(getattr(transaction.last_response, "status_code", 0) or 0)
+    # A 2xx ACK is handled by the dialog layer and must not move the INVITE
+    # server transaction to Confirmed/Timer I. Non-2xx ACK confirms the
+    # INVITE server transaction (Completed -> Confirmed, Timer I).
+    if 300 <= final_status <= 699:
+        try:
+            await server_tx_manager.confirm_transaction(tx_key)
+        except Exception as tx_err:
+            logger.warning(f"confirm_transaction failed in handle_ack (call_id={call_id}): {tx_err}")
 
     await invite_server_state.pop(state_key)
 
