@@ -74,6 +74,27 @@ class TestLocalRegisterCallIdDeregistration:
         assert "device-reuse" not in backend._register_call_ids_ts
 
 
+class TestRedisRegisterCallIdDeregistration:
+    @pytest.mark.asyncio
+    async def test_clear_register_call_id_deletes_redis_key(self, monkeypatch):
+        from app.sip.state_backend_redis import RedisSipStateBackend
+
+        class FakeRedis:
+            def __init__(self):
+                self.deleted = []
+
+            async def delete(self, key):
+                self.deleted.append(key)
+                return 1
+
+        backend = RedisSipStateBackend()
+        client = FakeRedis()
+        monkeypatch.setattr(backend, "_get_client", lambda: client)
+
+        await backend.clear_register_call_id("device-reuse")
+        assert client.deleted == [f"{backend._register_call_id_prefix}device-reuse"]
+
+
 class TestSipStateBackendFactory:
     def test_get_local_backend(self, monkeypatch):
         from app.sip.state_backend import get_sip_state_backend, LocalSipStateBackend
