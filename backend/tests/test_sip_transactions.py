@@ -74,3 +74,26 @@ async def test_retransmission_replays_existing_provisional_response():
     assert len(transport.sent) == 1
     assert transport.sent[0][0] == response.to_bytes()
     assert transport.sent[0][1] == ("192.0.2.10", 5060)
+
+def test_cseq_parser_accepts_horizontal_tab_whitespace():
+    from app.sip.transactions import _extract_cseq_parts
+
+    assert _extract_cseq_parts("17\tREGISTER") == (17, "REGISTER")
+
+
+def test_request_and_response_transaction_keys_match_with_tabbed_cseq():
+    from app.sip.transactions import tx_key_from_request, tx_key_from_response
+
+    request = SipMessage()
+    request.method = "REGISTER"
+    request.headers["Via"] = "SIP/2.0/UDP 192.0.2.20:5060;branch=z9hG4bK-tabbed"
+    request.headers["Call-ID"] = "tabbed-call"
+    request.headers["CSeq"] = "17\tREGISTER"
+
+    response = SipMessage()
+    response.status_code = 200
+    response.headers["Via"] = request.get_header("Via")
+    response.headers["Call-ID"] = request.get_header("Call-ID")
+    response.headers["CSeq"] = request.get_header("CSeq")
+
+    assert tx_key_from_request(request) == tx_key_from_response(response)
