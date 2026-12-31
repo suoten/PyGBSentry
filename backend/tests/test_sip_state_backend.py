@@ -58,6 +58,26 @@ class TestLocalRegisterCallIdExpiry:
         assert "device-ttl" not in backend._register_call_ids
         assert "device-ttl" not in backend._register_call_ids_ts
 
+    @pytest.mark.asyncio
+    async def test_successful_renewal_can_extend_call_id_ttl(self, monkeypatch):
+        from app.sip.state_backend import LocalSipStateBackend
+
+        now = [200.0]
+        monkeypatch.setattr("app.sip.state_backend.time.time", lambda: now[0])
+        backend = LocalSipStateBackend()
+
+        await backend.record_register_call_id("device-extend", "call-extend", ttl=90)
+        now[0] = 250.0
+        assert await backend.check_register_renewal("device-extend", "call-extend") is True
+
+        # The REGISTER handler refreshes the same identity after accepting a
+        # renewal, extending its TTL from the latest Expires value.
+        await backend.record_register_call_id("device-extend", "call-extend", ttl=180)
+        now[0] = 429.999
+        assert await backend.check_register_renewal("device-extend", "call-extend") is True
+        now[0] = 430.0
+        assert await backend.check_register_renewal("device-extend", "call-extend") is False
+
 
 class TestLocalRegisterCallIdDeregistration:
     @pytest.mark.asyncio
