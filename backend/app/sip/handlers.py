@@ -1837,60 +1837,60 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
                             gb_id, register_call_id, ttl=expires_int + 60
                         )
                 if is_renewal:
-                        if platform and platform.enable:
+                    if platform and platform.enable:
+                        try:
+                            async with AsyncSessionLocal() as renew_session:
+                                pf = (
+                                    (await renew_session.execute(select(ParentPlatform).where(ParentPlatform.id == platform.id)))
+                                    .scalars()
+                                    .first()
+                                )
+                                if pf and expires_int > 0:
+                                    pf.last_keepalive = now
+                                    await renew_session.commit()
+                        except Exception as renew_err:
+                            logger.warning(
+                                f"Renewal expires update failed: {renew_err}"
+                            )  # 续注册时keepalive/IP更新失败仅debug日志，提升为warning
+                        resp = create_response(message, 200, received_addr=addr)
+                        resp.headers["Date"] = _sip_date_gmt(now)
+                        resp.headers["Expires"] = str(expires_int)
+                        contact_in = (message.get_header("Contact") or message.get_header("m") or "").strip()
+                        resp.headers["Contact"] = _rewrite_register_contact(contact_in, (real_ip, real_port), gb_id, expires_int)
+                        resp.headers["Server"] = settings.PROJECT_NAME
+                        await send_response(transport, proto, addr, resp)
+                        _sip_debug_log("register_renewal_platform", message, {"gb_id": gb_id, "call_id": register_call_id})
+                        return
+                    if asset:
+                        from app.sip.storm_handler import enqueue_keepalive_update
+
+                        enqueue_keepalive_update(gb_id, real_ip, real_port, proto)
+                        if expires_int > 0:
                             try:
                                 async with AsyncSessionLocal() as renew_session:
-                                    pf = (
-                                        (await renew_session.execute(select(ParentPlatform).where(ParentPlatform.id == platform.id)))
-                                        .scalars()
-                                        .first()
-                                    )
-                                    if pf and expires_int > 0:
-                                        pf.last_keepalive = now
+                                    a = (await renew_session.execute(select(Asset).where(Asset.gb_id == gb_id))).scalars().first()
+                                    if a:
+                                        a.last_keepalive = now
+                                        a.expires = expires_int
+                                        # registration renewal should update IP/port for NAT traversal
+                                        if real_ip and a.ip_addr != real_ip:
+                                            a.ip_addr = real_ip
+                                        if real_port and a.port != real_port:
+                                            a.port = real_port
                                         await renew_session.commit()
                             except Exception as renew_err:
                                 logger.warning(
-                                    f"Renewal expires update failed: {renew_err}"
+                                    f"Device renewal expires update failed: {renew_err}"
                                 )  # 续注册时keepalive/IP更新失败仅debug日志，提升为warning
-                            resp = create_response(message, 200, received_addr=addr)
-                            resp.headers["Date"] = _sip_date_gmt(now)
-                            resp.headers["Expires"] = str(expires_int)
-                            contact_in = (message.get_header("Contact") or message.get_header("m") or "").strip()
-                            resp.headers["Contact"] = _rewrite_register_contact(contact_in, (real_ip, real_port), gb_id, expires_int)
-                            resp.headers["Server"] = settings.PROJECT_NAME
-                            await send_response(transport, proto, addr, resp)
-                            _sip_debug_log("register_renewal_platform", message, {"gb_id": gb_id, "call_id": register_call_id})
-                            return
-                        if asset:
-                            from app.sip.storm_handler import enqueue_keepalive_update
-
-                            enqueue_keepalive_update(gb_id, real_ip, real_port, proto)
-                            if expires_int > 0:
-                                try:
-                                    async with AsyncSessionLocal() as renew_session:
-                                        a = (await renew_session.execute(select(Asset).where(Asset.gb_id == gb_id))).scalars().first()
-                                        if a:
-                                            a.last_keepalive = now
-                                            a.expires = expires_int
-                                            # registration renewal should update IP/port for NAT traversal
-                                            if real_ip and a.ip_addr != real_ip:
-                                                a.ip_addr = real_ip
-                                            if real_port and a.port != real_port:
-                                                a.port = real_port
-                                            await renew_session.commit()
-                                except Exception as renew_err:
-                                    logger.warning(
-                                        f"Device renewal expires update failed: {renew_err}"
-                                    )  # 续注册时keepalive/IP更新失败仅debug日志，提升为warning
-                            resp = create_response(message, 200, received_addr=addr)
-                            resp.headers["Date"] = _sip_date_gmt(now)
-                            resp.headers["Expires"] = str(expires_int)
-                            contact_in = (message.get_header("Contact") or message.get_header("m") or "").strip()
-                            resp.headers["Contact"] = _rewrite_register_contact(contact_in, (real_ip, real_port), gb_id, expires_int)
-                            resp.headers["Server"] = settings.PROJECT_NAME
-                            await send_response(transport, proto, addr, resp)
-                            _sip_debug_log("register_renewal_device", message, {"gb_id": gb_id, "call_id": register_call_id})
-                            return
+                        resp = create_response(message, 200, received_addr=addr)
+                        resp.headers["Date"] = _sip_date_gmt(now)
+                        resp.headers["Expires"] = str(expires_int)
+                        contact_in = (message.get_header("Contact") or message.get_header("m") or "").strip()
+                        resp.headers["Contact"] = _rewrite_register_contact(contact_in, (real_ip, real_port), gb_id, expires_int)
+                        resp.headers["Server"] = settings.PROJECT_NAME
+                        await send_response(transport, proto, addr, resp)
+                        _sip_debug_log("register_renewal_device", message, {"gb_id": gb_id, "call_id": register_call_id})
+                        return
             except Exception as e:
                 logger.warning(f"Register renewal check failed (non-critical): {e}")
 
