@@ -278,3 +278,31 @@ async def test_timer_h_bye_is_not_sent_without_dialog_contact_or_tags():
     await state._send_bye_on_timeout(key)
 
     assert sent == []
+
+
+@pytest.mark.asyncio
+async def test_timer_h_bye_applies_strict_route_set_routing():
+    state = InviteServerState()
+    invite = _invite("z9hG4bK-strict-route-bye")
+    invite.headers["Contact"] = "<sip:caller@192.0.2.10:5070>"
+    invite.headers["Record-Route"] = "<sip:proxy-loose@192.0.2.30:5060;lr>, <sip:proxy-strict@192.0.2.40:5060>"
+    response = SipMessage()
+    response.status_code = 200
+    response.headers["To"] = "<sip:device@example.com>;tag=local-tag"
+
+    await state.put(invite.call_id, invite, ("192.0.2.10", 5070), "UDP", object())
+    key = state.key_for_message(invite)
+    state._items[key].final_response = response
+    sent = []
+
+    async def capture_sender(transport, proto, addr, message):
+        sent.append((addr, message))
+
+    state.set_sender(capture_sender)
+    await state._send_bye_on_timeout(key)
+
+    assert len(sent) == 1
+    assert sent[0][0] == ("192.0.2.40", 5060)
+    bye = sent[0][1]
+    assert bye.uri == "sip:proxy-strict@192.0.2.40:5060"
+    assert bye.get_header("Route") == "<sip:proxy-loose@192.0.2.30:5060;lr>, <sip:caller@192.0.2.10:5070>"
