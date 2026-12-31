@@ -142,3 +142,28 @@ async def test_local_capacity_eviction_never_removes_active_lock(monkeypatch):
 
     assert await backend.is_device_auth_locked("locked-device") is True
     assert len(backend._device_auth_failures) == 2  # soft cap yields to active lock safety
+
+
+@pytest.mark.asyncio
+async def test_local_cleanup_prunes_expired_failures_but_preserves_active_locks(monkeypatch):
+    from app.sip import state_backend
+
+    backend = state_backend.LocalSipStateBackend()
+    backend._device_auth_window = 60
+    backend._device_auth_max_attempts = 1
+    backend._device_auth_lock_duration = 30
+    clock = {"now": 5000.0}
+    monkeypatch.setattr(state_backend.time, "monotonic", lambda: clock["now"])
+
+    await backend.record_device_auth_failure("active-lock")
+    backend._device_auth_failures["expired-failure"] = [clock["now"] - 61]
+    backend._device_auth_locked["expired-lock"] = clock["now"] - 1
+    backend._device_auth_failures["expired-lock"] = [clock["now"] - 10]
+
+    cleaned = await backend.cleanup_auth_failures()
+
+    assert cleaned >= 2
+    assert await backend.is_device_auth_locked("active-lock") is True
+    assert "expired-failure" not in backend._device_auth_failures
+    assert "expired-lock" not in backend._device_auth_locked
+    assert "expired-lock" not in backend._device_auth_failures
