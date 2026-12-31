@@ -355,3 +355,66 @@ async def test_empty_api_key_scopes_preserve_legacy_unrestricted_permissions():
     )
 
     assert result is superuser
+
+
+
+@pytest.mark.asyncio
+async def test_restricted_api_key_scope_cannot_bypass_legacy_role_guard(monkeypatch):
+    async def no_audit(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(deps, "safe_auth_audit", no_audit)
+    request = _request()
+    request.state.auth_method = "api_key"
+    request.state.api_key_id = "scoped-key"
+    request.state.api_key_scopes = ["records.view"]
+    superuser = SimpleNamespace(is_superuser=True, tenant_id="tenant-a", username="root")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await deps.require_roles(["admin"])(request=request, current_user=superuser, db=_AuthDB([]))
+
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_wildcard_api_key_scope_can_use_legacy_role_guard():
+    request = _request()
+    request.state.auth_method = "api_key"
+    request.state.api_key_id = "wildcard-key"
+    request.state.api_key_scopes = ["*"]
+    superuser = SimpleNamespace(is_superuser=True, tenant_id="tenant-a", username="root")
+
+    result = await deps.require_roles(["admin"])(request=request, current_user=superuser, db=_AuthDB([]))
+
+    assert result is superuser
+
+
+@pytest.mark.asyncio
+async def test_restricted_api_key_scope_cannot_bypass_superuser_guard(monkeypatch):
+    async def no_audit(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(deps, "safe_auth_audit", no_audit)
+    request = _request()
+    request.state.auth_method = "api_key"
+    request.state.api_key_id = "scoped-key"
+    request.state.api_key_scopes = ["records.view"]
+    superuser = SimpleNamespace(is_superuser=True, tenant_id="tenant-a", username="root")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await deps.get_current_active_superuser(request=request, current_user=superuser, db=_AuthDB([]))
+
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_wildcard_api_key_scope_can_use_superuser_guard():
+    request = _request()
+    request.state.auth_method = "api_key"
+    request.state.api_key_id = "wildcard-key"
+    request.state.api_key_scopes = ["*"]
+    superuser = SimpleNamespace(is_superuser=True, tenant_id="tenant-a", username="root")
+
+    result = await deps.get_current_active_superuser(request=request, current_user=superuser, db=_AuthDB([]))
+
+    assert result is superuser
