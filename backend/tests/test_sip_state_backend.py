@@ -331,8 +331,16 @@ class TestRedisDeviceAuthLockout:
             await first.record_device_auth_failure(gb_id)
             assert await second.is_device_auth_locked(gb_id) is True
 
+            # A late successful REGISTER must not erase a lock created after
+            # that request passed its initial lock check.
             await second.clear_device_auth_failures(gb_id)
-            assert await first.is_device_auth_locked(gb_id) is False
+            assert await first.is_device_auth_locked(gb_id) is True
+
+            # Reset this integration-test fixture directly; production cleanup
+            # deliberately cannot remove an active lock.
+            await client.delete(f"{first._device_auth_lock_prefix}{gb_id}")
+            await client.delete(f"{first._device_auth_failure_prefix}{gb_id}")
+            await client.zrem(first._device_auth_index_key, gb_id)
 
             await asyncio.gather(*(first.record_device_auth_failure(gb_id) for _ in range(3)))
             assert await second.is_device_auth_locked(gb_id) is True
