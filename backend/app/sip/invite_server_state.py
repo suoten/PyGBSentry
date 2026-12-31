@@ -614,7 +614,7 @@ class InviteServerState:
             except Exception as cseq_err:
                 logger.debug(f"invite_server_state: dialog CSeq lookup failed: {cseq_err}")
                 cseq_num = None
-            bye.headers["CSeq"] = f"{cseq_num or 1} BYE"
+            bye.headers["CSeq"] = f"{cseq_num or (secrets.randbelow(2**31 - 1) + 1)} BYE"
 
             transport_proto = (proto or "UDP").upper()
             via_proto = "TLS" if transport_proto == "TLS" else transport_proto
