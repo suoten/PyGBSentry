@@ -600,7 +600,19 @@ jobs:
           server_pid=$!
           cleanup() {
             status=$?
-            kill "$server_pid" 2>/dev/null || true
+            trap - EXIT
+            # Do not let a stuck ASGI lifespan shutdown hold the E2E job open indefinitely.
+            if kill -0 "$server_pid" 2>/dev/null; then
+              kill -TERM "$server_pid" 2>/dev/null || true
+              shutdown_deadline=$((SECONDS + 10))
+              while kill -0 "$server_pid" 2>/dev/null && (( SECONDS < shutdown_deadline )); do
+                sleep 0.5
+              done
+              if kill -0 "$server_pid" 2>/dev/null; then
+                echo "Backend did not stop after SIGTERM; forcing shutdown"
+                kill -KILL "$server_pid" 2>/dev/null || true
+              fi
+            fi
             wait "$server_pid" 2>/dev/null || true
             if [ "$status" -ne 0 ]; then
               echo "Backend startup/smoke test failed; last 120 backend log lines:"
@@ -611,13 +623,14 @@ jobs:
           trap cleanup EXIT
 
           ready=0
-          for attempt in $(seq 1 45); do
+          ready_deadline=$((SECONDS + 45))
+          while (( SECONDS < ready_deadline )); do
             if ! kill -0 "$server_pid" 2>/dev/null; then
               cat /tmp/pygbsentry-uvicorn.log
               echo "Backend process exited before becoming ready"
               exit 1
             fi
-            # Bound each probe so an accepted-but-stalled HTTP connection cannot bypass the readiness loop deadline.
+            # Bound each probe so an accepted-but-stalled HTTP connection cannot bypass the wall-clock deadline.
             if curl --fail --silent --connect-timeout 2 --max-time 3 http://127.0.0.1:8000/api/v1/health/liveness >/dev/null; then
               ready=1
               break
@@ -627,13 +640,13 @@ jobs:
 
           if [ "$ready" -ne 1 ]; then
             cat /tmp/pygbsentry-uvicorn.log
-            echo "Backend did not become ready within 45 seconds"
+            echo "Backend did not become ready before the 45-second wall-clock deadline"
             exit 1
           fi
 
           cd ..
-          # Bound the complete smoke suite as well as each individual HTTP request.
-          timeout --signal=TERM --kill-after=5s 120s python -u scripts/smoke_test.py --host 127.0.0.1 --port 8000 --timeout 5
+          # Bound the complete smoke suite; each endpoint also has an explicit request timeout.
+          timeout --signal=TERM --kill-after=5s 120s python -u scripts/smoke_test.py --host 127.0.0.1 --port 8000 --timeout 5 --request-timeout 5
 
   docker:
     needs: [lint, test, migration, frontend-test]
