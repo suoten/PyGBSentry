@@ -608,13 +608,6 @@ class InviteServerState:
             bye.headers["From"] = local_to
             bye.headers["To"] = remote_from
             bye.headers["Call-ID"] = call_id_header
-            invite_cseq = 0
-            try:
-                invite_cseq = int((invite.get_header("CSeq") or "").split()[0])
-            except (ValueError, IndexError):
-                logger.warning(f"invite_server_state: invalid INVITE CSeq for call_id={call_id}")
-                return
-            fallback_cseq = invite_cseq + 1
             try:
                 from app.sip.dialog_manager import dialog_manager
 
@@ -622,7 +615,9 @@ class InviteServerState:
             except Exception as cseq_err:
                 logger.debug(f"invite_server_state: dialog CSeq lookup failed: {cseq_err}")
                 cseq_num = None
-            bye.headers["CSeq"] = f"{cseq_num if cseq_num is not None else fallback_cseq} BYE"
+            if cseq_num is None:
+                cseq_num = secrets.randbelow(2**31 - 1) + 1
+            bye.headers["CSeq"] = f"{cseq_num} BYE"
 
             transport_proto = (proto or "UDP").upper()
             via_proto = "TLS" if transport_proto == "TLS" else transport_proto
