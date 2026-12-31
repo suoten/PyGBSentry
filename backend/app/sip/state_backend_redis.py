@@ -115,6 +115,15 @@ redis.call('EXPIRE', index_key, key_ttl)
 return redis.call('ZCARD', failure_key)
 """
 
+_LUA_REFRESH_REGISTER_CALL_ID = """
+local key = KEYS[1]
+if redis.call('GET', key) ~= ARGV[1] then
+    return 0
+end
+redis.call('EXPIRE', key, tonumber(ARGV[2]))
+return 1
+"""
+
 _LUA_CLEAR_AUTH_FAILURE = """
 redis.call('DEL', KEYS[1])
 redis.call('ZREM', KEYS[2], ARGV[1])
@@ -716,6 +725,29 @@ class RedisSipStateBackend:
             return existing == c
         except Exception as e:
             logger.warning(f"RedisSipStateBackend.check_register_renewal error: {e}")
+            return False
+
+    async def refresh_register_call_id(self, gb_id: str, call_id: str, ttl: int = 3660) -> bool:
+        """Atomically refresh TTL only if the current Call-ID still matches."""
+        g = str(gb_id or "").strip()
+        cid = str(call_id or "").strip()
+        if not g or not cid:
+            return False
+        client = self._get_client()
+        if not client:
+            return False
+        try:
+            effective_ttl = int(ttl) if ttl and int(ttl) > 0 else self._register_call_id_ttl
+            result = await client.eval(
+                _LUA_REFRESH_REGISTER_CALL_ID,
+                1,
+                f"{self._register_call_id_prefix}{g}",
+                cid,
+                effective_ttl,
+            )
+            return bool(result)
+        except Exception as e:
+            logger.warning(f"RedisSipStateBackend.refresh_register_call_id error: {e}")
             return False
 
     async def clear_register_call_id(self, gb_id: str) -> None:
