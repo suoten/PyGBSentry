@@ -589,13 +589,13 @@ class InviteServerState:
             from app.sip.message import SipMessage
 
             contact = invite.get_header("Contact") or invite.get_header("m") or ""
-            contact_match = re.search(r"<\\s*([^>]+?)\\s*>", contact)
+            contact_match = re.search(r"<\s*([^>]+?)\s*>", contact)
             remote_target = contact_match.group(1).strip() if contact_match else contact.split(",", 1)[0].strip()
-            remote_target = re.split(r"\\s*;\\s*(?:expires|q)\\s*=", remote_target, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+            remote_target = re.split(r"\s*;\s*(?:expires|q)\s*=", remote_target, maxsplit=1, flags=re.IGNORECASE)[0].strip()
             remote_from = invite.get_header("From") or ""
             local_to = response.get_header("To") or ""
-            remote_tag = re.search(r"(?:^|;)\\s*tag=([^;\\s]+)", remote_from, re.IGNORECASE)
-            local_tag = re.search(r"(?:^|;)\\s*tag=([^;\\s]+)", local_to, re.IGNORECASE)
+            remote_tag = re.search(r"(?:^|;)\s*tag=([^;\s]+)", remote_from, re.IGNORECASE)
+            local_tag = re.search(r"(?:^|;)\s*tag=([^;\s]+)", local_to, re.IGNORECASE)
             call_id_header = invite.get_header("Call-ID") or ""
             if not remote_target or not remote_tag or not local_tag or not call_id_header:
                 logger.warning(f"invite_server_state: cannot build dialog BYE without Contact/tags for call_id={call_id}")
@@ -631,18 +631,18 @@ class InviteServerState:
             record_routes = invite.get_header("Record-Route") or ""
             routes = []
             if record_routes:
-                routes = re.findall(r"<[^>]+>(?:\\s*;[^,]*)?|[^,]+", record_routes)
+                routes = re.findall(r"<[^>]+>(?:\s*;[^,]*)?|[^,]+", record_routes)
                 routes = [route.strip() for route in reversed(routes) if route.strip()]
 
             def _route_uri(value: str) -> str:
-                match = re.search(r"<\\s*([^>]+?)\\s*>", value)
+                match = re.search(r"<\s*([^>]+?)\s*>", value)
                 return match.group(1).strip() if match else value.strip()
 
             request_uri = remote_target
             route_headers = list(routes)
             if routes:
                 first_route_uri = _route_uri(routes[0])
-                if not re.search(r"(?:^|;)\\s*lr(?:[;=]|$)", first_route_uri.split("?", 1)[0], re.IGNORECASE):
+                if not re.search(r"(?:^|;)\s*lr(?:[;=]|$)", first_route_uri.split("?", 1)[0], re.IGNORECASE):
                     request_uri = first_route_uri
                     route_headers = [*routes[1:], f"<{remote_target}>"]
                 bye.headers["Route"] = ", ".join(route_headers)
