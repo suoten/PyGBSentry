@@ -3890,46 +3890,41 @@ async def handle_notify(message: SipMessage, addr: tuple, proto: str, transport)
 async def handle_cancel(message: SipMessage, addr: tuple, proto: str, transport):
     _bg_create_task(plugin_manager.emit(HOOK_ON_SIP_RECEIVE, message, addr, proto))
     call_id = message.call_id
-    if call_id:
-        from app.sip.invite_server_state import invite_server_state
-        from app.sip.transactions import cancel_matches_invite
+    if not call_id:
+        resp = create_response(message, 481, "Call/Transaction Does Not Exist", received_addr=addr)
+        await send_response(transport, proto, addr, resp)
+        return
 
-        async with invite_server_state._lock:
-            ctx = invite_server_state._items.get(call_id)
-        if ctx and ctx.message and not cancel_matches_invite(message, ctx.message):
-            logger.warning(f"CANCEL does not match INVITE transaction: call_id={call_id}")
-            resp = create_response(message, 481, "Call/Transaction Does Not Exist", received_addr=addr)
-            await send_response(transport, proto, addr, resp)
-            return
-        stats = await invite_server_state.get_stats(call_id)
-        if stats and stats.get("acked"):
-            resp = create_response(message, 200, received_addr=addr)
-            await send_response(transport, proto, addr, resp)
-            return
-        if stats and stats.get("final_response_sent"):
-            resp = create_response(message, 200, received_addr=addr)
-            await send_response(transport, proto, addr, resp)
-            logger.info(f"CANCEL received after 200 OK sent for {call_id}, caller should send BYE")
-            return
-        if not stats:
-            resp = create_response(message, 481, "Call/Transaction Does Not Exist", received_addr=addr)
-            await send_response(transport, proto, addr, resp)
-            return
+    from app.sip.invite_server_state import invite_server_state
+    from app.sip.transactions import cancel_matches_invite
+
+    state_key, ctx = await invite_server_state.find_context(
+        call_id, lambda candidate: cancel_matches_invite(message, candidate.message)
+    )
+    if ctx is None or state_key is None:
+        resp = create_response(message, 481, "Call/Transaction Does Not Exist", received_addr=addr)
+        await send_response(transport, proto, addr, resp)
+        return
+
+    stats = await invite_server_state.get_stats(state_key)
+    if stats and (stats.get("acked") or stats.get("final_response_sent")):
+        resp = create_response(message, 200, received_addr=addr)
+        await send_response(transport, proto, addr, resp)
+        if stats.get("final_response_sent"):
+            logger.info(f"CANCEL received after final response for {call_id}, caller should send BYE")
+        return
+
     resp = create_response(message, 200, received_addr=addr)
     await send_response(transport, proto, addr, resp)
-    if call_id:
-        from app.sip.invite_server_state import invite_server_state
-
-        ctx = await invite_server_state.mark_cancelled(call_id)
-        if ctx:
-            try:
-                resp2 = create_response(ctx.message, 487, "Request Terminated", received_addr=ctx.addr)
-                await send_response(ctx.transport, ctx.proto, ctx.addr, resp2)
-                # S-01 CANCEL后487响应启动重传机制(RFC 3261 §17.2.1)，而非立即pop导致487无法重传
-                await invite_server_state.start_2xx_retransmit(call_id, resp2)
-            except Exception as e:
-                logger.warning(f"Failed to send 487 response: {e}")
-                await invite_server_state.pop(call_id)
+    ctx = await invite_server_state.mark_cancelled(state_key)
+    if ctx:
+        try:
+            resp2 = create_response(ctx.message, 487, "Request Terminated", received_addr=ctx.addr)
+            await send_response(ctx.transport, ctx.proto, ctx.addr, resp2)
+            await invite_server_state.start_2xx_retransmit(state_key, resp2)
+        except Exception as e:
+            logger.warning(f"Failed to send 487 response: {e}")
+            await invite_server_state.pop(state_key)
 
 
 async def handle_ack(message: SipMessage, addr: tuple, proto: str, transport):
@@ -3939,28 +3934,31 @@ async def handle_ack(message: SipMessage, addr: tuple, proto: str, transport):
         return
 
     from app.sip.invite_server_state import invite_server_state
-    from app.sip.transactions import ack_matches_invite, server_tx_manager, tx_key_from_request
+    from app.sip.transactions import ack_matches_invite, server_tx_manager
 
-    async with invite_server_state._lock:
-        ctx = invite_server_state._items.get(call_id)
-    if ctx is None or ctx.message is None:
+    state_key, ctx = await invite_server_state.find_context(
+        call_id,
+        lambda candidate: candidate.final_response is not None
+        and ack_matches_invite(message, candidate.message, candidate.final_response),
+    )
+    if ctx is None or state_key is None:
+        logger.debug(f"Ignoring ACK without a unique matching INVITE context: call_id={call_id}")
         return
 
-    invite_request = ctx.message
-    tx_key = tx_key_from_request(invite_request)
+    tx_key = invite_server_state.key_for_message(ctx.message)
     transaction = await server_tx_manager.get_transaction(tx_key)
     if transaction is None or transaction.last_response is None:
         return
 
-    if not ack_matches_invite(message, invite_request, transaction.last_response):
-        logger.warning(f"Ignoring ACK that does not match INVITE transaction: call_id={call_id}")
+    # Revalidate against the transaction manager's authoritative final response.
+    if not ack_matches_invite(message, ctx.message, transaction.last_response):
         return
 
-    ok = await invite_server_state.mark_acked(call_id)
+    ok = await invite_server_state.mark_acked(state_key)
     if not ok:
         return
 
-    stats = await invite_server_state.get_stats(call_id)
+    stats = await invite_server_state.get_stats(state_key)
     if stats:
         _sip_debug_log("invite_ack_received", message, stats)
 
@@ -3969,7 +3967,7 @@ async def handle_ack(message: SipMessage, addr: tuple, proto: str, transport):
     except Exception as tx_err:
         logger.warning(f"confirm_transaction failed in handle_ack (call_id={call_id}): {tx_err}")
 
-    await invite_server_state.pop(call_id)
+    await invite_server_state.pop(state_key)
 
 
 async def handle_info(message: SipMessage, addr: tuple, proto: str, transport):
