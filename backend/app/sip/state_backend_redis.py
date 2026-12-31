@@ -718,6 +718,19 @@ class RedisSipStateBackend:
             logger.warning(f"RedisSipStateBackend.check_register_renewal error: {e}")
             return False
 
+    async def clear_register_call_id(self, gb_id: str) -> None:
+        """Clear renewal identity after a device deregisters."""
+        g = str(gb_id or "").strip()
+        if not g:
+            return
+        client = self._get_client()
+        if not client:
+            return
+        try:
+            await client.delete(f"{self._register_call_id_prefix}{g}")
+        except Exception as e:
+            logger.warning(f"RedisSipStateBackend.clear_register_call_id error: {e}")
+
     async def record_register_call_id(self, gb_id: str, call_id: str, ttl: int = 3660) -> None:
         """记录注册 call_id，用于续约检测。"""
         g = str(gb_id or "").strip()
