@@ -59,6 +59,21 @@ class TestLocalRegisterCallIdExpiry:
         assert "device-ttl" not in backend._register_call_ids_ts
 
 
+class TestLocalRegisterCallIdDeregistration:
+    @pytest.mark.asyncio
+    async def test_deregister_then_reregister_same_call_id_is_not_renewal(self):
+        from app.sip.state_backend import LocalSipStateBackend
+
+        backend = LocalSipStateBackend()
+        await backend.record_register_call_id("device-reuse", "stable-call-id", ttl=3600)
+        assert await backend.check_register_renewal("device-reuse", "stable-call-id") is True
+
+        await backend.clear_register_call_id("device-reuse")
+        assert await backend.check_register_renewal("device-reuse", "stable-call-id") is False
+        assert "device-reuse" not in backend._register_call_ids
+        assert "device-reuse" not in backend._register_call_ids_ts
+
+
 class TestSipStateBackendFactory:
     def test_get_local_backend(self, monkeypatch):
         from app.sip.state_backend import get_sip_state_backend, LocalSipStateBackend
