@@ -223,3 +223,20 @@ async def test_redis_clear_failure_raises_when_eval_fails(monkeypatch):
 
     with pytest.raises(RuntimeError, match="failure cleanup is unavailable"):
         await backend.clear_device_auth_failures("device-1")
+
+
+@pytest.mark.asyncio
+async def test_local_success_cleanup_does_not_clear_new_active_lock(monkeypatch):
+    from app.sip import state_backend
+
+    backend = state_backend.LocalSipStateBackend()
+    backend._device_auth_window = 60
+    backend._device_auth_max_attempts = 1
+    backend._device_auth_lock_duration = 30
+    monkeypatch.setattr(state_backend.time, "monotonic", lambda: 7000.0)
+
+    await backend.record_device_auth_failure("late-success")
+    await backend.clear_device_auth_failures("late-success")
+
+    assert await backend.is_device_auth_locked("late-success") is True
+    assert backend._device_auth_failures["late-success"] == [7000.0]
