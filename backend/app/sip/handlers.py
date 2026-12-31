@@ -1813,10 +1813,15 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
             # as a renewal and skip the full registration path.
             try:
                 backend = get_sip_state_backend()
-                if hasattr(backend, "clear_register_call_id"):
-                    await backend.clear_register_call_id(gb_id)
+                if not hasattr(backend, "clear_register_call_id"):
+                    raise RuntimeError("SIP state backend does not support REGISTER identity cleanup")
+                await backend.clear_register_call_id(gb_id)
             except Exception as clear_err:
-                logger.warning(f"Failed to clear REGISTER Call-ID after deregistration: {clear_err}")
+                logger.error(f"Cannot safely complete REGISTER deregistration for gb_id={gb_id}: {clear_err}")
+                unavailable = create_response(message, 503, received_addr=addr)
+                unavailable.headers["Retry-After"] = "5"
+                await send_response(transport, proto, addr, unavailable)
+                return
 
         if register_call_id and expires_int > 0:
             try:
