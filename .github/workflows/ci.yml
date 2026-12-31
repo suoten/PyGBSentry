@@ -506,6 +506,7 @@ jobs:
   e2e-smoke:
     name: E2E Smoke Test
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [lint, test]
     defaults:
       run:
@@ -609,7 +610,8 @@ jobs:
               echo "Backend process exited before becoming ready"
               exit 1
             fi
-            if curl --fail --silent http://127.0.0.1:8000/api/v1/health/liveness >/dev/null; then
+            # Bound each probe so an accepted-but-stalled HTTP connection cannot bypass the readiness loop deadline.
+            if curl --fail --silent --connect-timeout 2 --max-time 3 http://127.0.0.1:8000/api/v1/health/liveness >/dev/null; then
               ready=1
               break
             fi
@@ -623,7 +625,7 @@ jobs:
           fi
 
           cd ..
-          python scripts/smoke_test.py --host 127.0.0.1 --port 8000 --timeout 5
+          python -u scripts/smoke_test.py --host 127.0.0.1 --port 8000 --timeout 5
 
   docker:
     needs: [lint, test, migration, frontend-test]
