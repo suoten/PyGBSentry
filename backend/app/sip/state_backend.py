@@ -175,18 +175,11 @@ class LocalSipStateBackend:
                 self._auth_failure_tracker[key] = []
             self._auth_failure_tracker[key] = [t for t in self._auth_failure_tracker[key] if now - t < self._auth_failure_ttl]
             self._auth_failure_tracker[key].append(now)
-            # 容量超限时触发清理：移除最旧的 IP 记录，并清理空列表条目
-            # 注意：排除当前 key，避免清理掉刚插入的记录导致返回时 KeyError
-            if len(self._auth_failure_tracker) > self._auth_failure_max_size:
-                other_items = [(k, min(v) if v else now) for k, v in self._auth_failure_tracker.items() if k != key]
-                other_items.sort(key=lambda x: x[1])
-                to_remove = len(self._auth_failure_tracker) - self._auth_failure_max_size + 100
-                for ip_key, _ in other_items[:to_remove]:
-                    self._auth_failure_tracker.pop(ip_key, None)
-                # 顺便清理因过滤而过期的空 IP 列表，防止字典条目泄漏
-                empty_keys = [k for k, v in self._auth_failure_tracker.items() if not v and k != key]
-                for k in empty_keys:
-                    self._auth_failure_tracker.pop(k, None)
+            # Active source-IP windows are security state and must not be evicted
+            # under cardinality pressure: doing so lets distributed sources flush
+            # another attacker's counter before its five-minute window expires.
+            # The configured maximum is therefore a soft bound; expired entries
+            # are reclaimed by this write path and cleanup_auth_failures().
             return len(self._auth_failure_tracker[key])
 
     async def clear_auth_failure(self, ip: str) -> None:
