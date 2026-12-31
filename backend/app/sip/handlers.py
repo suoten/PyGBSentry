@@ -1894,14 +1894,6 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
             except Exception as e:
                 logger.warning(f"Register renewal check failed (non-critical): {e}")
 
-        if register_call_id and expires_int > 0:
-            try:
-                backend = get_sip_state_backend()
-                if hasattr(backend, "record_register_call_id"):
-                    await backend.record_register_call_id(gb_id, register_call_id, ttl=expires_int + 60)
-            except Exception as e:
-                logger.warning(f"Exception: {e}")
-
         # FIX: [2026-07-16 v2] 禁用平台的 enable 检查已前置到认证之前（line 1219），
         # 这里移除原来的重复检查。如果代码执行到这里，platform 必然是 enable=True 或无 platform。
         if platform and platform.enable:
@@ -1916,6 +1908,13 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
             resp.headers["Server"] = settings.PROJECT_NAME
             _sip_debug_log("register_ok_platform", message, {"gb_id": gb_id, "platform_id": platform.id, "expires": expires_int})
             await send_response(transport, proto, addr, resp)
+            if register_call_id and expires_int > 0:
+                try:
+                    backend = get_sip_state_backend()
+                    if hasattr(backend, "record_register_call_id"):
+                        await backend.record_register_call_id(gb_id, register_call_id, ttl=expires_int + 60)
+                except Exception as cache_err:
+                    logger.warning(f"Failed to cache successful platform REGISTER identity: {cache_err}")
             platform_id = platform.id
 
             async def _after_register_digest() -> None:
@@ -2166,6 +2165,13 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
         resp.headers["Server"] = settings.PROJECT_NAME
         _sip_debug_log("register_ok_device", message, {"gb_id": gb_id, "expires": expires_int})
         await send_response(transport, proto, addr, resp)
+        if register_call_id and expires_int > 0:
+            try:
+                backend = get_sip_state_backend()
+                if hasattr(backend, "record_register_call_id"):
+                    await backend.record_register_call_id(gb_id, register_call_id, ttl=expires_int + 60)
+            except Exception as cache_err:
+                logger.warning(f"Failed to cache successful device REGISTER identity: {cache_err}")
 
 
 async def handle_message_request(message: SipMessage, addr: tuple, proto: str, transport):
