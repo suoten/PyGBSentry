@@ -295,7 +295,9 @@ class InviteServerState:
         """Resolve an exact transaction key or an unambiguous legacy Call-ID."""
         if identifier in self._items:
             return identifier
-        matches = [key for key, ctx in self._items.items() if (getattr(ctx.message, "call_id", "") or ctx.message.get_header("Call-ID") or "") == identifier]
+        matches = [
+            key for key, ctx in self._items.items() if (getattr(ctx.message, "call_id", "") or ctx.message.get_header("Call-ID") or "") == identifier
+        ]
         return matches[0] if len(matches) == 1 else None
 
     async def find_context(self, call_id: str, matcher: Callable[[Any], bool]) -> tuple[Optional[str], Optional[_InviteContext]]:
@@ -309,7 +311,6 @@ class InviteServerState:
             if len(matches) != 1:
                 return None, None
             return matches[0]
-
 
     async def put(
         self,
@@ -380,7 +381,9 @@ class InviteServerState:
         if not call_id:
             return 0
         async with self._lock:
-            keys = [key for key, ctx in self._items.items() if (getattr(ctx.message, "call_id", "") or ctx.message.get_header("Call-ID") or "") == call_id]
+            keys = [
+                key for key, ctx in self._items.items() if (getattr(ctx.message, "call_id", "") or ctx.message.get_header("Call-ID") or "") == call_id
+            ]
             contexts = [self._items.pop(key) for key in keys]
         for ctx in contexts:
             if ctx.retransmit_task:
