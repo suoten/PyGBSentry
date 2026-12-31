@@ -390,10 +390,12 @@ class SipServerTransactionManager:
             tx = self._tx.get(key)
             if not tx:
                 return
-            if tx.state in ("Accepted", "Completed"):
+            if tx.state == "Completed":
+                # Only a non-2xx ACK confirms an INVITE server transaction.
+                # A 2xx ACK belongs to the dialog layer; the Accepted
+                # transaction remains governed by Timer L.
                 tx.state = "Confirmed"
-                # GB7 收到ACK后启动Timer I（UDP下等待ACK重传超时后删除事务）
-                # Timer G/H 由 invite_server_state 管理，收到ACK时其 mark_acked 会取消重传
+                # Timer G/H retransmission is managed by invite_server_state.
                 self._start_timer_i_locked(key, timeout=settings.SIP_TRANSACTION_T1_SECONDS * 5.0)
 
     # INVITE事务状态机不完整 — Completed/Terminated 转换
