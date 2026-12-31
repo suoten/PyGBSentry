@@ -68,6 +68,7 @@ def _install_test_settings_stub() -> None:
         SIP_DIGEST_FAIL_WINDOW_SECONDS=300,
         SIP_DIGEST_FAIL_MAX_ATTEMPTS=10,
         SIP_DIGEST_FAIL_LOCK_DURATION=300,
+        SIP_DIGEST_FAIL_TRACKER_MAX_SIZE=50000,
         PTZ_MIN_INTERVAL_SECONDS=0.33,
         PTZ_EMERGENCY_WHITELIST="",
         # 集群相关配置（避免 RedisHACluster 初始化失败）
