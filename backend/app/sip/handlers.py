@@ -4263,10 +4263,10 @@ async def handle_bye(message: SipMessage, addr: tuple, proto: str, transport):
 
         from app.sip.invite_server_state import invite_server_state
 
-        await invite_server_state.pop(call_id)
+        await invite_server_state.pop_by_call_id(call_id)
         cascade_call_id_val2 = str(getattr(stream_session, "cascade_call_id", "") or "")
         if cascade_call_id_val2 and cascade_call_id_val2 != call_id:
-            await invite_server_state.pop(cascade_call_id_val2)
+            await invite_server_state.pop_by_call_id(cascade_call_id_val2)
         # BYE处理后取消流切换看门狗，防止超时后对已终止会话发送Re-INVITE
         try:
             from app.sip.watchdog import cancel_stream_switch_watchdog
