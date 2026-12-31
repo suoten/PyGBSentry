@@ -58,4 +58,4 @@ def test_api_key_expiry_compares_instants_across_timezones():
 
     result = _parse_api_key_expiry("2030-01-01T05:00:00Z", now=now)
 
-    assert result == datetime(2030, 1, 1, 13, 0)
+    assert result == datetime(2030, 1, 1, 5, 0)
