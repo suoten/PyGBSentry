@@ -222,7 +222,7 @@ class TestRedisAuthFailureCapacity:
 
 class TestRedisAuthFailureLuaIntegration:
     @pytest.mark.asyncio
-    async def test_real_redis_lua_enforces_capacity_and_cleans_index(self, monkeypatch):
+    async def test_real_redis_lua_preserves_active_ips_and_cleans_expired_index(self, monkeypatch):
         import os
         import uuid
 
@@ -267,7 +267,7 @@ class TestRedisAuthFailureLuaIntegration:
             assert await client.zrange(backend._auth_failure_index_key, 0, -1) == ["192.0.2.2"]
 
             # A live key created before the global index existed is backfilled
-            # and included in the configured capacity during periodic cleanup.
+            # without evicting other still-active source-IP windows.
             legacy_ip = "192.0.2.88"
             await client.zadd(f"{backend._auth_failure_prefix}{legacy_ip}", {"legacy": 900.0})
             assert await backend.cleanup_auth_failures() == 0
