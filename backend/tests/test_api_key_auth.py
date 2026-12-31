@@ -418,3 +418,80 @@ async def test_wildcard_api_key_scope_can_use_superuser_guard():
     result = await deps.get_current_active_superuser(request=request, current_user=superuser, db=_AuthDB([]))
 
     assert result is superuser
+
+
+@pytest.mark.asyncio
+async def test_api_key_invalid_expiry_fails_closed_and_is_audited(monkeypatch):
+    from app.api import deps
+
+    raw_key = "high-entropy-test-secret"
+    api_key = f"pgs_testpref.{raw_key}"
+    user_api_key = SimpleNamespace(
+        id="key-id",
+        key_prefix="testpref",
+        hashed_key=hash_api_key(raw_key, deps.settings.SECRET_KEY),
+        is_active=True,
+        revoked_at=None,
+        expires_at="not-a-valid-datetime",
+        user_id="user-id",
+        tenant_id="tenant-a",
+        allowed_ips="[]",
+        scopes="[]",
+    )
+    db = _AuthDB([_Result(all_items=[user_api_key])])
+    audits = []
+
+    async def capture_audit(*args, **kwargs):
+        audits.append(kwargs)
+
+    monkeypatch.setattr(deps, "safe_auth_audit", capture_audit)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await deps.get_current_user(
+            request=_request([(b"x-api-key", api_key.encode())]),
+            db=db,
+            token=None,
+        )
+
+    assert exc_info.value.status_code == 401
+    assert db.executed == 1
+    assert any(item.get("detail") == "invalid_expiry" for item in audits)
+
+
+@pytest.mark.asyncio
+async def test_api_key_expired_naive_datetime_is_rejected(monkeypatch):
+    from datetime import datetime
+    from app.api import deps
+
+    raw_key = "high-entropy-test-secret"
+    api_key = f"pgs_testpref.{raw_key}"
+    user_api_key = SimpleNamespace(
+        id="key-id",
+        key_prefix="testpref",
+        hashed_key=hash_api_key(raw_key, deps.settings.SECRET_KEY),
+        is_active=True,
+        revoked_at=None,
+        expires_at=datetime(2000, 1, 1),
+        user_id="user-id",
+        tenant_id="tenant-a",
+        allowed_ips="[]",
+        scopes="[]",
+    )
+    db = _AuthDB([_Result(all_items=[user_api_key])])
+    audits = []
+
+    async def capture_audit(*args, **kwargs):
+        audits.append(kwargs)
+
+    monkeypatch.setattr(deps, "safe_auth_audit", capture_audit)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await deps.get_current_user(
+            request=_request([(b"x-api-key", api_key.encode())]),
+            db=db,
+            token=None,
+        )
+
+    assert exc_info.value.status_code == 401
+    assert db.executed == 1
+    assert any(item.get("detail") == "expired" for item in audits)
