@@ -385,14 +385,6 @@ def on_invite_response(
                 # GB28181协议 — 级联场景传递Record-Route头到dialog
                 route_header = result.get("record_route", "")
                 route_set = [route_header] if route_header else None
-                fire_and_forget(
-                    _dm.confirm_dialog(
-                        call_id,
-                        from_tag,
-                        to_tag,
-                        route_set=route_set,
-                    )
-                )
                 # P1-fix [2026-07-17]: SIP Session Timer (RFC 4028) — 协商 200 OK 中的 Session-Expires
                 # GB28181-2016 兼容：无该头域时降级为现有行为，仅记录 debug 日志
                 if session_expires_header:
@@ -409,27 +401,41 @@ def on_invite_response(
                 # UAC 侧 local_role=uac；refresher 未指定时按 RFC 4028 默认 uac 刷新
                 refresher_role = (se_refresher or "uac") if se_seconds > 0 else ""
 
-                async def _setup_session_timer(_cid: str, _ft: str, _exp: int, _ref: str) -> None:
-                    """fire_and_forget 包装：写 Session Timer 状态并按需启动定时器。"""
+                async def _setup_session_dialog(
+                    _cid: str, _ft: str, _tt: str, _exp: int, _ref: str
+                ) -> None:
+                    """Confirm this fork before attaching its independent Session Timer."""
                     try:
+                        dialog = await _dm.confirm_dialog(
+                            _cid, _ft, _tt, route_set=route_set
+                        )
+                        if dialog is None:
+                            logger.warning(
+                                f"on_invite_response: failed to confirm dialog call_id={_cid} to_tag={_tt}"
+                            )
+                            return
                         ok_set = await _dm.set_session_timer(
                             _cid,
                             _ft,
                             expires=_exp,
                             refresher=_ref,
                             local_role="uac",
+                            to_tag=_tt,
                         )
                         if ok_set:
-                            # start_session_timer 内部已使用 fire_and_forget 调度任务
-                            _dm.start_session_timer(_cid, _ft)
-                            logger.debug(f"on_invite_response: session timer started call_id={_cid} expires={_exp} refresher={_ref}")
+                            # Each fork owns a separate timer task.
+                            _dm.start_session_timer(_cid, _ft, _tt)
+                            logger.debug(
+                                f"on_invite_response: session timer started call_id={_cid} to_tag={_tt} expires={_exp} refresher={_ref}"
+                            )
                     except Exception as _se_set_err:
-                        # FIX [2026-07-17 P3-9]: 描述性日志替代 "silently_swallowed_exception"
-                        logger.warning(f"on_invite_response: failed to set session timer call_id={_cid}: {_se_set_err}")
+                        logger.warning(
+                            f"on_invite_response: failed to set session timer call_id={_cid} to_tag={_tt}: {_se_set_err}"
+                        )
 
                 fire_and_forget(
-                    _setup_session_timer(call_id, from_tag, se_seconds, refresher_role),
-                    name=f"session_timer_setup:{call_id}",
+                    _setup_session_dialog(call_id, from_tag, to_tag, se_seconds, refresher_role),
+                    name=f"session_dialog_setup:{call_id}:{to_tag}",
                 )
         except Exception as e:
             logger.warning(f"Failed to confirm dialog for INVITE 2xx call_id={call_id}: {e}")  # 资源清理失败仅debug日志，提升为warning
