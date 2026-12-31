@@ -80,7 +80,6 @@ return 1
 """
 
 
-
 # cleanup_auth_failures: prune expired entries and delete an empty key atomically.
 # This must be one Lua operation so a concurrent record_auth_failure cannot be
 # lost between ZCARD and DEL on another application instance.
