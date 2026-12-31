@@ -252,7 +252,7 @@ async def test_timer_h_bye_uses_dialog_target_tags_route_and_new_via():
     assert bye.get_header("From") == "<sip:device@example.com>;tag=local-tag"
     assert bye.get_header("To") == "<sip:caller@example.com>;tag=caller"
     cseq_parts = bye.get_header("CSeq").split()
-    assert int(cseq_parts[0]) > 0
+    assert int(cseq_parts[0]) == 2
     assert cseq_parts[1] == "BYE"
     assert "branch=z9hG4bK" in bye.get_header("Via")
     assert bye.get_header("Via") != invite.get_header("Via")
@@ -336,3 +336,28 @@ async def test_invite_server_sender_treats_legacy_none_result_as_success():
 async def test_invite_server_sender_without_callback_reports_failure():
     state = InviteServerState()
     assert await state._do_send(object(), "UDP", ("192.0.2.1", 5060), SipMessage()) is False
+
+
+@pytest.mark.asyncio
+async def test_timer_h_bye_uses_invite_cseq_when_dialog_manager_has_no_dialog():
+    state = InviteServerState()
+    invite = _invite("z9hG4bK-cseq-fallback")
+    invite.headers["CSeq"] = "42 INVITE"
+    invite.headers["Contact"] = "<sip:caller@192.0.2.10:5070>"
+    response = SipMessage()
+    response.status_code = 200
+    response.headers["To"] = "<sip:device@example.com>;tag=local-tag"
+
+    await state.put(invite.call_id, invite, ("192.0.2.10", 5070), "UDP", object())
+    key = state.key_for_message(invite)
+    state._items[key].final_response = response
+    sent = []
+
+    async def capture_sender(transport, proto, addr, message):
+        sent.append(message)
+
+    state.set_sender(capture_sender)
+    await state._send_bye_on_timeout(key)
+
+    assert len(sent) == 1
+    assert sent[0].get_header("CSeq") == "43 BYE"
