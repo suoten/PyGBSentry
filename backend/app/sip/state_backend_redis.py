@@ -13,7 +13,8 @@ FIX [2026-07-13]: 此文件此前缺失，导致 SIP_STATE_BACKEND=redis 时：
   - SSRC 等待/通知：用 Redis List + BLPOP 实现跨进程事件通知（单等待者模式）
   - INVITE 速率限制：用 Sorted Set + Lua 脚本实现原子滑动窗口
   - nonce/nc 防重放：用 Redis key + Lua 脚本实现原子比较-设置
-  - 鉴权失败记录：用 Sorted Set（score=时间戳）+ 自动 TTL 过期
+  - 鉴权失败记录：用 Sorted Set + 全局索引限制来源 IP 数量，并通过 Lua 原子更新
+  - 设备 Digest 锁定：用 Sorted Set + TTL 锁键 + 全局索引实现跨节点失败计数和锁定
   - 注册 call_id：用 Redis key + TTL 实现跨节点注册续约检测
 
 容错策略（fail-open）：
@@ -177,6 +178,90 @@ end
 return removed
 """
 
+_LUA_RECORD_DEVICE_AUTH_FAILURE = """
+local failure_key = KEYS[1]
+local lock_key = KEYS[2]
+local index_key = KEYS[3]
+local now = tonumber(ARGV[1])
+local cutoff = tonumber(ARGV[2])
+local failure_ttl = tonumber(ARGV[3])
+local index_ttl = tonumber(ARGV[4])
+local max_size = math.max(1, tonumber(ARGV[5]) or 50000)
+local member = ARGV[6]
+local gb_id = ARGV[7]
+local failure_prefix = ARGV[8]
+local lock_prefix = ARGV[9]
+local max_attempts = tonumber(ARGV[10])
+local lock_duration = tonumber(ARGV[11])
+
+if redis.call('EXISTS', lock_key) == 1 then
+    return max_attempts
+end
+
+local stale_ids = redis.call('ZRANGEBYSCORE', index_key, '-inf', cutoff)
+for _, stale_id in ipairs(stale_ids) do
+    redis.call('DEL', failure_prefix .. stale_id)
+    redis.call('DEL', lock_prefix .. stale_id)
+end
+redis.call('ZREMRANGEBYSCORE', index_key, '-inf', cutoff)
+
+redis.call('ZADD', failure_key, now, member)
+redis.call('ZREMRANGEBYSCORE', failure_key, '-inf', cutoff)
+redis.call('EXPIRE', failure_key, failure_ttl)
+local count = redis.call('ZCARD', failure_key)
+local index_score = now
+if count >= max_attempts then
+    redis.call('SET', lock_key, '1', 'EX', lock_duration)
+    redis.call('DEL', failure_key)
+    -- Keep locked devices in the bounded index until their lock expires.
+    index_score = now + lock_duration
+end
+redis.call('ZADD', index_key, index_score, gb_id)
+redis.call('EXPIRE', index_key, index_ttl)
+
+local tracked = redis.call('ZCARD', index_key)
+if tracked > max_size then
+    local candidates = redis.call('ZRANGE', index_key, 0, tracked - 1)
+    for _, old_id in ipairs(candidates) do
+        if old_id ~= gb_id and tracked > max_size then
+            redis.call('DEL', failure_prefix .. old_id)
+            redis.call('DEL', lock_prefix .. old_id)
+            redis.call('ZREM', index_key, old_id)
+            tracked = tracked - 1
+        end
+    end
+end
+return count
+"""
+
+_LUA_CHECK_DEVICE_AUTH_LOCK = """
+return redis.call('EXISTS', KEYS[1])
+"""
+
+_LUA_CLEAR_DEVICE_AUTH_FAILURES = """
+redis.call('DEL', KEYS[1])
+redis.call('DEL', KEYS[2])
+redis.call('ZREM', KEYS[3], ARGV[1])
+return 1
+"""
+
+_LUA_CLEANUP_DEVICE_AUTH_INDEX = """
+local index_key = KEYS[1]
+local failure_prefix = ARGV[1]
+local lock_prefix = ARGV[2]
+local cutoff = tonumber(ARGV[3])
+local stale_ids = redis.call('ZRANGEBYSCORE', index_key, '-inf', cutoff)
+for _, gb_id in ipairs(stale_ids) do
+    redis.call('DEL', failure_prefix .. gb_id)
+    redis.call('DEL', lock_prefix .. gb_id)
+end
+local removed = redis.call('ZREMRANGEBYSCORE', index_key, '-inf', cutoff)
+if redis.call('ZCARD', index_key) == 0 then
+    redis.call('DEL', index_key)
+end
+return removed
+"""
+
 
 class RedisSipStateBackend:
     """Redis-backed SipStateBackend for multi-instance deployments.
@@ -198,6 +283,17 @@ class RedisSipStateBackend:
             self._auth_failure_max_size = max(1, int(settings.SIP_AUTH_FAILURE_MAX_SIZE))
         except Exception:
             self._auth_failure_max_size = 5000
+        try:
+            self._device_auth_window = max(1, int(settings.SIP_DIGEST_FAIL_WINDOW_SECONDS))
+            self._device_auth_max_attempts = max(1, int(settings.SIP_DIGEST_FAIL_MAX_ATTEMPTS))
+            self._device_auth_lock_duration = max(1, int(settings.SIP_DIGEST_FAIL_LOCK_DURATION))
+            self._device_auth_max_size = max(1, int(settings.SIP_DIGEST_FAIL_TRACKER_MAX_SIZE))
+        except Exception:
+            self._device_auth_window = 300
+            self._device_auth_max_attempts = 10
+            self._device_auth_lock_duration = 300
+            self._device_auth_max_size = 50000
+        self._device_auth_index_ttl = max(self._device_auth_window * 2, self._device_auth_lock_duration * 2)
         self._ssrc_wait_ttl = 60
         self._ssrc_notify_ttl = 10
         self._register_call_id_ttl = 3660
@@ -210,6 +306,9 @@ class RedisSipStateBackend:
         self._nonce_nc_prefix = f"{self._prefix}:nonce_nc:"
         self._auth_failure_prefix = f"{self._prefix}:auth_failure:"
         self._auth_failure_index_key = f"{self._prefix}:auth_failure_index"
+        self._device_auth_failure_prefix = f"{self._prefix}:device_auth_failure:"
+        self._device_auth_lock_prefix = f"{self._prefix}:device_auth_lock:"
+        self._device_auth_index_key = f"{self._prefix}:device_auth_index"
         self._register_call_id_prefix = f"{self._prefix}:register_call_id:"
 
     def _get_client(self):
@@ -472,6 +571,15 @@ class RedisSipStateBackend:
                 str(cutoff),
             )
             cleaned += int(removed_from_index or 0)
+            removed_devices = await client.eval(
+                _LUA_CLEANUP_DEVICE_AUTH_INDEX,
+                1,
+                self._device_auth_index_key,
+                self._device_auth_failure_prefix,
+                self._device_auth_lock_prefix,
+                str(time.time() - self._device_auth_window),
+            )
+            cleaned += int(removed_devices or 0)
             async for key in client.scan_iter(match=f"{self._auth_failure_prefix}*", count=200):
                 try:
                     key_text = key.decode() if isinstance(key, bytes) else str(key)
@@ -499,6 +607,82 @@ class RedisSipStateBackend:
     # -------------------------------------------------------------------
     # 注册续约检测（跨节点共享 call_id）
     # -------------------------------------------------------------------
+
+    async def record_device_auth_failure(self, gb_id: str) -> int:
+        """Atomically record a known device digest failure and establish its lock."""
+        key_id = str(gb_id or "").strip()
+        if not key_id:
+            return 0
+        client = self._get_client()
+        if not client:
+            return 0
+        now = time.time()
+        failure_key = f"{self._device_auth_failure_prefix}{key_id}"
+        lock_key = f"{self._device_auth_lock_prefix}{key_id}"
+        member = f"{now}:{uuid.uuid4().hex}"
+        try:
+            return int(
+                await client.eval(
+                    _LUA_RECORD_DEVICE_AUTH_FAILURE,
+                    3,
+                    failure_key,
+                    lock_key,
+                    self._device_auth_index_key,
+                    str(now),
+                    str(now - self._device_auth_window),
+                    str(self._device_auth_window * 2),
+                    str(self._device_auth_index_ttl),
+                    str(self._device_auth_max_size),
+                    member,
+                    key_id,
+                    self._device_auth_failure_prefix,
+                    self._device_auth_lock_prefix,
+                    str(self._device_auth_max_attempts),
+                    str(self._device_auth_lock_duration),
+                )
+                or 0
+            )
+        except Exception as e:
+            logger.warning(f"RedisSipStateBackend.record_device_auth_failure error: {e}")
+            return 0
+
+    async def is_device_auth_locked(self, gb_id: str) -> bool:
+        key_id = str(gb_id or "").strip()
+        if not key_id:
+            return False
+        client = self._get_client()
+        if not client:
+            return False
+        try:
+            return bool(
+                await client.eval(
+                    _LUA_CHECK_DEVICE_AUTH_LOCK,
+                    1,
+                    f"{self._device_auth_lock_prefix}{key_id}",
+                )
+            )
+        except Exception as e:
+            logger.warning(f"RedisSipStateBackend.is_device_auth_locked error: {e}")
+            return False
+
+    async def clear_device_auth_failures(self, gb_id: str) -> None:
+        key_id = str(gb_id or "").strip()
+        if not key_id:
+            return
+        client = self._get_client()
+        if not client:
+            return
+        try:
+            await client.eval(
+                _LUA_CLEAR_DEVICE_AUTH_FAILURES,
+                3,
+                f"{self._device_auth_failure_prefix}{key_id}",
+                f"{self._device_auth_lock_prefix}{key_id}",
+                self._device_auth_index_key,
+                key_id,
+            )
+        except Exception as e:
+            logger.warning(f"RedisSipStateBackend.clear_device_auth_failures error: {e}")
 
     async def check_register_renewal(self, gb_id: str, call_id: str) -> bool:
         """检查是否为注册续约（同一 gb_id 的 call_id 未变）。

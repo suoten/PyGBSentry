@@ -63,6 +63,7 @@ class TestRedisAuthFailureCleanup:
             RedisSipStateBackend,
             _LUA_CLEANUP_AUTH_FAILURE_KEY,
             _LUA_CLEANUP_AUTH_FAILURE_INDEX,
+            _LUA_CLEANUP_DEVICE_AUTH_INDEX,
         )
 
         now = time.time()
@@ -89,6 +90,10 @@ class TestRedisAuthFailureCleanup:
                     yield key
 
             async def eval(self, script, numkeys, *args):
+                if script == _LUA_CLEANUP_DEVICE_AUTH_INDEX:
+                    assert numkeys == 1
+                    self.eval_calls.append((script, args[0]))
+                    return 0
                 if script == _LUA_CLEANUP_AUTH_FAILURE_INDEX:
                     assert numkeys == 1
                     index_key, prefix, cutoff = args
@@ -122,7 +127,7 @@ class TestRedisAuthFailureCleanup:
         cleaned = await backend.cleanup_auth_failures()
 
         assert cleaned == 2
-        assert len(client.eval_calls) == 2
+        assert len(client.eval_calls) == 3
         assert client.data == {
             "pygbsentry:sip:auth_failure:192.0.2.1": [(now - 10, "fresh")]
         }
@@ -279,6 +284,66 @@ class TestRedisAuthFailureLuaIntegration:
             )
             assert sorted(concurrent_counts) == list(range(1, 26))
             assert await client.zcard(f"{backend._auth_failure_prefix}192.0.2.4") == 25
+        finally:
+            keys = [key async for key in client.scan_iter(match=f"{prefix}:*")]
+            if keys:
+                await client.delete(*keys)
+            await client.aclose()
+
+
+class TestRedisDeviceAuthLockout:
+    @pytest.mark.asyncio
+    async def test_device_lockout_is_shared_atomic_and_clearable(self, monkeypatch):
+        import os
+        import uuid
+
+        redis_asyncio = pytest.importorskip("redis.asyncio")
+        from app.sip.state_backend_redis import RedisSipStateBackend
+
+        client = redis_asyncio.Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"), decode_responses=True)
+        try:
+            await client.ping()
+        except Exception:
+            await client.aclose()
+            pytest.skip("Redis service is unavailable")
+
+        prefix = f"pygbsentry:test:device-auth-lock:{uuid.uuid4().hex}"
+        backends = [RedisSipStateBackend(), RedisSipStateBackend()]
+        for backend in backends:
+            backend._device_auth_failure_prefix = f"{prefix}:failure:"
+            backend._device_auth_lock_prefix = f"{prefix}:lock:"
+            backend._device_auth_index_key = f"{prefix}:index"
+            backend._device_auth_window = 300
+            backend._device_auth_max_attempts = 3
+            backend._device_auth_lock_duration = 30
+            backend._device_auth_max_size = 10
+            backend._device_auth_index_ttl = 600
+            monkeypatch.setattr(backend, "_get_client", lambda: client)
+
+        first, second = backends
+        gb_id = "34020000002000000099"
+        try:
+            await first.record_device_auth_failure(gb_id)
+            await first.record_device_auth_failure(gb_id)
+            assert await second.is_device_auth_locked(gb_id) is False
+
+            await first.record_device_auth_failure(gb_id)
+            assert await second.is_device_auth_locked(gb_id) is True
+
+            await second.clear_device_auth_failures(gb_id)
+            assert await first.is_device_auth_locked(gb_id) is False
+
+            await asyncio.gather(*(first.record_device_auth_failure(gb_id) for _ in range(3)))
+            assert await second.is_device_auth_locked(gb_id) is True
+            assert await client.exists(f"{first._device_auth_failure_prefix}{gb_id}") == 0
+
+            stale_id = "34020000002000000098"
+            await client.zadd(first._device_auth_index_key, {stale_id: 0})
+            await client.set(f"{first._device_auth_lock_prefix}{stale_id}", "1", ex=60)
+            await client.zadd(f"{first._device_auth_failure_prefix}{stale_id}", {"old": 0})
+            await first.cleanup_auth_failures()
+            assert await client.exists(f"{first._device_auth_lock_prefix}{stale_id}") == 0
+            assert await client.exists(f"{first._device_auth_failure_prefix}{stale_id}") == 0
         finally:
             keys = [key async for key in client.scan_iter(match=f"{prefix}:*")]
             if keys:

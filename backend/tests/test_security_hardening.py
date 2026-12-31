@@ -68,6 +68,7 @@ def _install_test_settings_stub() -> None:
         SIP_DIGEST_FAIL_WINDOW_SECONDS=300,
         SIP_DIGEST_FAIL_MAX_ATTEMPTS=10,
         SIP_DIGEST_FAIL_LOCK_DURATION=300,
+        SIP_DIGEST_FAIL_TRACKER_MAX_SIZE=50000,
         PTZ_MIN_INTERVAL_SECONDS=0.33,
         PTZ_EMERGENCY_WHITELIST="",
         # 集群相关配置（避免 RedisHACluster 初始化失败）
@@ -110,62 +111,84 @@ def _install_test_settings_stub() -> None:
 
 
 class TestDeviceAuthLockout(unittest.IsolatedAsyncioTestCase):
-    """测试设备认证失败锁定机制"""
+    """Test device digest lockout through the configured SIP state backend."""
 
     def setUp(self):
         _install_test_settings_stub()
-        # 重置全局状态
-        from app.sip import handlers
-        handlers._digest_fail_tracker.clear()
-        handlers._digest_locked.clear()
+        from app.sip import state_backend
+        from app.sip.state_backend import LocalSipStateBackend
+
+        self._state_backend_module = state_backend
+        self._original_backend = state_backend._backend_instance
+        self.backend = LocalSipStateBackend()
+        state_backend._backend_instance = self.backend
+
+    def tearDown(self):
+        self._state_backend_module._backend_instance = self._original_backend
 
     async def test_record_and_check_lockout(self):
         from app.sip.handlers import _record_auth_failure, _check_device_auth_locked
 
         gb_id = "34020000002000000001"
-        # 前9次不锁定
         for i in range(9):
             await _record_auth_failure(gb_id)
-            self.assertFalse(await _check_device_auth_locked(gb_id),
-                              f"Should not be locked after {i+1} failures")
+            self.assertFalse(await _check_device_auth_locked(gb_id), f"Should not be locked after {i + 1} failures")
 
-        # 第10次锁定
         await _record_auth_failure(gb_id)
-        self.assertTrue(await _check_device_auth_locked(gb_id),
-                        "Should be locked after 10 failures")
+        self.assertTrue(await _check_device_auth_locked(gb_id), "Should be locked after 10 failures")
 
     async def test_clear_auth_failures(self):
         from app.sip.handlers import _record_auth_failure, _check_device_auth_locked, _clear_auth_failures
 
         gb_id = "34020000002000000002"
-        # 触发锁定
         for _ in range(10):
             await _record_auth_failure(gb_id)
         self.assertTrue(await _check_device_auth_locked(gb_id))
 
-        # 清除后不锁定
         await _clear_auth_failures(gb_id)
         self.assertFalse(await _check_device_auth_locked(gb_id))
 
-    async def test_lockout_expires(self):
-        from app.sip.handlers import _record_auth_failure, _check_device_auth_locked, _digest_locked
+    async def test_lockout_expires_and_resets_failure_window(self):
+        from app.sip.handlers import _record_auth_failure, _check_device_auth_locked
 
         gb_id = "34020000002000000003"
         for _ in range(10):
             await _record_auth_failure(gb_id)
         self.assertTrue(await _check_device_auth_locked(gb_id))
 
-        # 模拟锁定过期
-        _digest_locked[gb_id] = time.monotonic() - 1
-        self.assertFalse(await _check_device_auth_locked(gb_id),
-                         "Should not be locked after lock expires")
+        self.backend._device_auth_locked[gb_id] = time.monotonic() - 1
+        self.assertFalse(await _check_device_auth_locked(gb_id))
+        self.assertNotIn(gb_id, self.backend._device_auth_failures)
+
+        await _record_auth_failure(gb_id)
+        self.assertFalse(await _check_device_auth_locked(gb_id))
 
     async def test_empty_gb_id_not_locked(self):
         from app.sip.handlers import _check_device_auth_locked, _record_auth_failure
 
         self.assertFalse(await _check_device_auth_locked(""))
-        await _record_auth_failure("")  # should not crash
+        await _record_auth_failure("")
         self.assertFalse(await _check_device_auth_locked(""))
+
+    async def test_concurrent_failures_lock_device_atomically(self):
+        from app.sip.handlers import _record_auth_failure, _check_device_auth_locked
+
+        gb_id = "34020000002000000004"
+        await asyncio.gather(*(_record_auth_failure(gb_id) for _ in range(20)))
+        self.assertTrue(await _check_device_auth_locked(gb_id))
+
+
+    async def test_device_failure_tracker_respects_capacity(self):
+        from app.sip.handlers import _record_auth_failure
+
+        self.backend._device_auth_max_size = 2
+        await _record_auth_failure("device-old")
+        await _record_auth_failure("device-mid")
+        await _record_auth_failure("device-new")
+
+        self.assertEqual(len(self.backend._device_auth_failures), 2)
+        self.assertNotIn("device-old", self.backend._device_auth_failures)
+        self.assertIn("device-new", self.backend._device_auth_failures)
 
 
 class TestPTZPermissionCheck(unittest.TestCase):
