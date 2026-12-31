@@ -146,6 +146,30 @@ class TestRedisRegisterCallIdDeregistration:
         assert client.deleted == [f"{backend._register_call_id_prefix}device-reuse"]
 
     @pytest.mark.asyncio
+    async def test_clear_register_call_id_fails_when_redis_unavailable(self, monkeypatch):
+        from app.sip.state_backend_redis import RedisSipStateBackend
+
+        backend = RedisSipStateBackend()
+        monkeypatch.setattr(backend, "_get_client", lambda: None)
+
+        with pytest.raises(RuntimeError, match="Redis is unavailable"):
+            await backend.clear_register_call_id("device-unavailable")
+
+    @pytest.mark.asyncio
+    async def test_clear_register_call_id_propagates_redis_delete_failure(self, monkeypatch):
+        from app.sip.state_backend_redis import RedisSipStateBackend
+
+        class BrokenRedis:
+            async def delete(self, key):
+                raise OSError("connection lost")
+
+        backend = RedisSipStateBackend()
+        monkeypatch.setattr(backend, "_get_client", lambda: BrokenRedis())
+
+        with pytest.raises(RuntimeError, match="cleanup is unavailable"):
+            await backend.clear_register_call_id("device-delete-failure")
+
+    @pytest.mark.asyncio
     async def test_refresh_register_call_id_uses_atomic_compare_and_expire(self, monkeypatch):
         from app.sip.state_backend_redis import RedisSipStateBackend, _LUA_REFRESH_REGISTER_CALL_ID
 
