@@ -672,96 +672,35 @@ from app.sip.sip_trace import sip_trace_should_log as _sip_trace_should_log
 # 设备认证失败锁定机制（对齐 hard constraint：锁定期满自动解锁就地清零失败计数，
 # 禁止"下次失败即重锁"缺陷）
 # ---------------------------------------------------------------------------
-_digest_fail_tracker: dict[str, list[float]] = {}  # gb_id -> 失败时间戳列表（滑动窗口）
-_digest_locked: dict[str, float] = {}  # gb_id -> 锁定到期 monotonic 时刻
-# P0-fix [2026-07-17]: 全局 dict 无上限，攻击者可用大量不同 gb_id 发起 REGISTER
-# 导致内存耗尽。添加硬上限和惰性清理。
-_DIGEST_FAIL_TRACKER_MAX_SIZE = settings.SIP_DIGEST_FAIL_TRACKER_MAX_SIZE
-
-
-def _prune_digest_fail_tracker() -> None:
-    """惰性清理过期的认证失败记录，防止 _digest_fail_tracker 无限增长。
-
-    清理策略：
-    1. 移除窗口外所有过期条目
-    2. 若清理后仍超上限，按最早失败时间戳批量淘汰 25%
-    """
-    if not _digest_fail_tracker:
-        return
-    now = time.monotonic()
-    window = settings.SIP_DIGEST_FAIL_WINDOW_SECONDS
-    # 清理过期的失败记录
-    expired_keys = []
-    for _k, _lst in _digest_fail_tracker.items():
-        _lst[:] = [t for t in _lst if now - t < window]
-        if not _lst:
-            expired_keys.append(_k)
-    for _k in expired_keys:
-        _digest_fail_tracker.pop(_k, None)
-        _digest_locked.pop(_k, None)
-    # 清理已过期的锁定记录
-    expired_locks = [_k for _k, _exp in _digest_locked.items() if now >= _exp]
-    for _k in expired_locks:
-        _digest_locked.pop(_k, None)
-        _digest_fail_tracker.pop(_k, None)
-    # 硬上限保护：超限则批量淘汰最早条目
-    if len(_digest_fail_tracker) > _DIGEST_FAIL_TRACKER_MAX_SIZE:
-        _drop_count = len(_digest_fail_tracker) // 4
-        _sorted_keys = sorted(_digest_fail_tracker.keys(), key=lambda k: _digest_fail_tracker[k][0] if _digest_fail_tracker[k] else 0)
-        for _k in _sorted_keys[:_drop_count]:
-            _digest_fail_tracker.pop(_k, None)
-            _digest_locked.pop(_k, None)
-        logger.info(f"[digest_fail] pruned {_drop_count} stale entries, size={len(_digest_fail_tracker)}")
-
-
 async def _record_auth_failure(gb_id: str) -> None:
-    """记录一次设备认证失败；窗口内累计达阈值则锁定。"""
+    """Record a known device digest failure in the configured shared SIP state backend."""
     if not gb_id:
         return
-    # P0-fix: 惰性清理，防止无限增长
-    if len(_digest_fail_tracker) > _DIGEST_FAIL_TRACKER_MAX_SIZE * 0.8:
-        _prune_digest_fail_tracker()
-    now = time.monotonic()
-    window = settings.SIP_DIGEST_FAIL_WINDOW_SECONDS
-    max_attempts = settings.SIP_DIGEST_FAIL_MAX_ATTEMPTS
-    lock_dur = settings.SIP_DIGEST_FAIL_LOCK_DURATION
-    lst = _digest_fail_tracker.setdefault(gb_id, [])
-    lst[:] = [t for t in lst if now - t < window]  # 滑动窗口
-    lst.append(now)
-    if len(lst) >= max_attempts:
-        _digest_locked[gb_id] = now + lock_dur
+    try:
+        await get_sip_state_backend().record_device_auth_failure(gb_id)
+    except Exception as e:
+        logger.warning(f"Failed to record device auth failure for {gb_id}: {e}")
 
 
 async def _check_device_auth_locked(gb_id: str) -> bool:
-    """检查设备是否处于认证锁定期。锁定期满时自动解锁并就地清零失败计数。"""
-    if not gb_id or gb_id not in _digest_locked:
+    """Check the configured state backend for an active device digest lock."""
+    if not gb_id:
         return False
-    if time.monotonic() >= _digest_locked[gb_id]:
-        # 自动解锁：就地清零失败计数（禁止"下次失败即重锁"缺陷）
-        _digest_locked.pop(gb_id, None)
-        _digest_fail_tracker.pop(gb_id, None)
+    try:
+        return await get_sip_state_backend().is_device_auth_locked(gb_id)
+    except Exception as e:
+        logger.warning(f"Failed to check device auth lock for {gb_id}: {e}")
         return False
-    return True
 
 
 async def _clear_auth_failures(gb_id: str) -> None:
-    """清除设备的认证失败记录（认证成功后调用）。"""
-    _digest_fail_tracker.pop(gb_id, None)
-    _digest_locked.pop(gb_id, None)
-
-
-async def _clear_auth_failures_by_ip(ip: str) -> None:
-    """FIX: [2026-07-16] 通过 IP 清除认证失败记录。
-    当管理员删除 IP 黑名单时调用，避免下级平台再次拉黑。
-
-    注意：_digest_fail_tracker 以 gb_id 为 key（非 IP），无法按 IP 精确清除。
-    由于 _digest_fail_tracker / _digest_locked 目前在生产环境未被填充
-    （_record_auth_failure 仅在测试中调用），.clear() 是空操作。
-    保留此函数是为了 forward-compat：若将来接入 gb_id 级失败计数，
-    应改为维护 gb_id -> ip 的反向映射以实现精确清除。
-    """
-    _digest_fail_tracker.clear()
-    _digest_locked.clear()
+    """Clear a device's digest failure window after successful authentication."""
+    if not gb_id:
+        return
+    try:
+        await get_sip_state_backend().clear_device_auth_failures(gb_id)
+    except Exception as e:
+        logger.warning(f"Failed to clear device auth failures for {gb_id}: {e}")
 
 
 def _mask_sensitive_value(value: str) -> str:
