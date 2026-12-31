@@ -1938,7 +1938,14 @@ class SipInvite:
 
             if to_tag:
                 try:
-                    await dialog_manager.confirm_dialog(call_id, tag, to_tag)
+                    _talk_rr = resp.get_header("Record-Route") or ""
+                    await dialog_manager.confirm_dialog(
+                        call_id,
+                        tag,
+                        to_tag,
+                        cseq=_invite_cseq2,
+                        route_set=[_talk_rr] if _talk_rr else None,
+                    )
                 except Exception as e:
                     logger.warning(f"Exception: {e}")
 
