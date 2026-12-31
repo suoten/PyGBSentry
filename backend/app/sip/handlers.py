@@ -1551,9 +1551,9 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
             # Invalid/stale/replayed Digest proofs count against both known-device
             # lockout and source-IP protection; neither layer may be bypassed.
             await _record_known_device_auth_failure(gb_id, bool(asset or platform))
+            await _record_register_ip_auth_failure(real_ip, session, message)
             _log_with_trace("warning", f"Auth rejected for {gb_id}: {replay_reason}", message)
             await _send_register_401(message, transport, proto, addr, stale=(replay_reason == "stale nonce"))
-            await _record_register_ip_auth_failure(real_ip, session, message)
             return
 
         # SECURITY: 限制密码尝试次数，防止暴力遍历候选密码
