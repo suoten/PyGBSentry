@@ -178,6 +178,19 @@ class TestDeviceAuthLockout(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await _check_device_auth_locked(gb_id))
 
 
+    async def test_device_failure_tracker_respects_capacity(self):
+        from app.sip.handlers import _record_auth_failure
+
+        self.backend._device_auth_max_size = 2
+        await _record_auth_failure("device-old")
+        await _record_auth_failure("device-mid")
+        await _record_auth_failure("device-new")
+
+        self.assertEqual(len(self.backend._device_auth_failures), 2)
+        self.assertNotIn("device-old", self.backend._device_auth_failures)
+        self.assertIn("device-new", self.backend._device_auth_failures)
+
+
 class TestPTZPermissionCheck(unittest.TestCase):
     """测试 PTZ 权限校验"""
 
