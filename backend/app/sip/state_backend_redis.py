@@ -108,18 +108,10 @@ redis.call('EXPIRE', failure_key, key_ttl)
 redis.call('ZADD', index_key, now, ip)
 redis.call('EXPIRE', index_key, key_ttl)
 
--- Bound the number of tracked source IPs, matching LocalSipStateBackend.
-local tracked = redis.call('ZCARD', index_key)
-if tracked > max_size then
-    local candidates = redis.call('ZRANGE', index_key, 0, tracked - 1)
-    for _, old_ip in ipairs(candidates) do
-        if old_ip ~= ip and tracked > max_size then
-            redis.call('DEL', prefix .. old_ip)
-            redis.call('ZREM', index_key, old_ip)
-            tracked = tracked - 1
-        end
-    end
-end
+-- Active source-IP windows are security state. Never evict them merely
+-- to satisfy max_size: an attacker could otherwise flush another source's
+-- counter by generating many distinct IP entries. max_size is a soft bound;
+-- expired entries are pruned above and by periodic cleanup.
 return redis.call('ZCARD', failure_key)
 """
 
