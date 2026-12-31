@@ -636,11 +636,18 @@ class InviteServerState:
                 bye.uri = request_uri
 
                 next_hop = _route_uri(routes[0]) if routes else remote_target
-                parsed_hop = urlsplit(next_hop)
-                if parsed_hop.scheme.lower() not in ("sip", "sips") or not parsed_hop.hostname:
+                scheme_match = re.match(r"^(sips?):", next_hop, re.IGNORECASE)
+                if scheme_match is None:
                     logger.warning(f"invite_server_state: invalid BYE next hop for call_id={call_id}")
                     return
-                next_port = parsed_hop.port or (5061 if parsed_hop.scheme.lower() == "sips" else 5060)
+                scheme = scheme_match.group(1).lower()
+                authority = re.sub(r"^sips?:", "", next_hop, flags=re.IGNORECASE).split("?", 1)[0]
+                authority = authority.rsplit("@", 1)[-1].split(";", 1)[0]
+                parsed_hop = urlsplit(f"//{authority}")
+                if not parsed_hop.hostname:
+                    logger.warning(f"invite_server_state: invalid BYE next hop for call_id={call_id}")
+                    return
+                next_port = parsed_hop.port or (5061 if scheme == "sips" else 5060)
                 transport_proto = (ctx.proto or "UDP").upper()
                 if transport_proto == "UDP":
                     loop = asyncio.get_running_loop()
