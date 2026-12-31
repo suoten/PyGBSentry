@@ -40,3 +40,15 @@ async def test_api_key_revoke_treats_already_inactive_key_as_noop():
 
     assert revoked is False
     assert db.commits == 1
+
+
+@pytest.mark.asyncio
+async def test_api_key_revoke_sql_is_guarded_against_overwriting_existing_revocation():
+    db = _RevokeSession([1])
+
+    await _revoke_api_key_record(db, "key-guarded")
+
+    statement = str(db.statements[0])
+    assert "user_api_keys.id =" in statement
+    assert "user_api_keys.is_active IS true" in statement
+    assert "user_api_keys.revoked_at IS NULL" in statement
