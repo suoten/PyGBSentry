@@ -133,6 +133,52 @@ def _uac_route_set(record_route: str) -> list[str]:
     return list(reversed(_split_sip_header_values(record_route)))
 
 
+def _sip_uri_target(uri: str) -> tuple[str, int, str] | None:
+    """Extract a registered SIP next hop (host, port, transport) from a SIP URI."""
+    value = str(uri or "").strip()
+    match = re.match(r"^(sips?):", value, re.IGNORECASE)
+    if not match:
+        return None
+    scheme = match.group(1).lower()
+    authority = value[match.end():].split(";", 1)[0].split("?", 1)[0]
+    host_port = authority.rsplit("@", 1)[-1]
+    if host_port.startswith("["):
+        closing = host_port.find("]")
+        if closing < 0:
+            return None
+        host = host_port[1:closing]
+        suffix = host_port[closing + 1:]
+        port = int(suffix[1:]) if suffix.startswith(":") and suffix[1:].isdigit() else 5061 if scheme == "sips" else 5060
+    else:
+        host, separator, port_text = host_port.rpartition(":")
+        if separator and port_text.isdigit():
+            port = int(port_text)
+        else:
+            host = host_port
+            port = 5061 if scheme == "sips" else 5060
+    if not host:
+        return None
+    transport_match = re.search(r"(?:^|;)transport=(udp|tcp|tls)(?:;|$)", value, re.IGNORECASE)
+    transport = transport_match.group(1).upper() if transport_match else ("TLS" if scheme == "sips" else "UDP")
+    if transport == "TLS":
+        return None
+    return host, port, transport
+
+
+def _dialog_route_plan(remote_target: str, route_set: list[str]) -> tuple[str, str, str]:
+    """Return request URI, Route header and next-hop URI using RFC 3261 loose/strict routing."""
+    routes = list(route_set or [])
+    if not routes:
+        return remote_target, "", remote_target
+    first_uri = _sip_name_addr_uri(routes[0])
+    if not first_uri:
+        return remote_target, ", ".join(routes), remote_target
+    if re.search(r"(?:^|;)\s*lr(?:[;?]|$)", first_uri, re.IGNORECASE):
+        return remote_target, ", ".join(routes), first_uri
+    strict_routes = routes[1:] + ([f"<{remote_target}>"] if remote_target else [])
+    return first_uri, ", ".join(strict_routes), first_uri
+
+
 def _bye_response_matches(request: SipMessage, response: SipMessage) -> bool:
     """Match a BYE response to its exact request and dialog, not only Call-ID."""
     if (response.get_header("Call-ID") or "").strip() != (request.get_header("Call-ID") or "").strip():
@@ -2984,29 +3030,24 @@ class SipInvite:
         expires = int(session_data.get("session_expires", settings.SIP_SESSION_EXPIRES_SECONDS) or settings.SIP_SESSION_EXPIRES_SECONDS)
         refresher = str(session_data.get("session_refresher", "uac") or "uac").lower()
 
-        # 解析 remote_target 获取设备地址（格式：sip:device_id@host:port）
-        device_addr = remote_target or ""
         device_id = session_data.get("device_id", "") or session_data.get("channel_id", "")
+        route_set = list(getattr(dialog, "route_set", []) or [])
+        request_uri, route_header, next_hop_uri = _dialog_route_plan(remote_target, route_set)
         try:
-            # remote_target 格式: sip:xxx@host:port
-            if "@" in device_addr:
-                _uri_part = device_addr.split(":", 1)[1] if ":" in device_addr else device_addr
-                _id_part, _, _host_port = _uri_part.rpartition("@")
-                if _id_part:
-                    device_id = device_id or _id_part
-                if _host_port:
-                    _host, _, _port_str = _host_port.partition(":")
-                    addr = (_host, int(_port_str) if _port_str.isdigit() else 5060)
-                else:
-                    addr = (settings.SIP_IP or "127.0.0.1", settings.SIP_PORT)
+            target = _sip_uri_target(next_hop_uri)
+            if target:
+                host, port, proto = target
+                addr = (host, port)
             else:
                 addr = (settings.SIP_IP or "127.0.0.1", settings.SIP_PORT)
+                proto = "UDP"
+            if "@" in remote_target:
+                device_id = device_id or remote_target.split(":", 1)[-1].rsplit("@", 1)[0]
         except Exception as _addr_err:
-            # FIX [2026-07-17 P3-9]: 描述性日志替代 "silently_swallowed_exception"
-            logger.warning(f"send_session_refresh_reinvite: failed to parse remote_target={remote_target}: {_addr_err}")
+            logger.warning(f"send_session_refresh_reinvite: failed to parse dialog route target={next_hop_uri}: {_addr_err}")
             addr = (settings.SIP_IP or "127.0.0.1", settings.SIP_PORT)
+            proto = "UDP"
 
-        proto = "UDP"
         transport = None
         try:
             transport = self.sip_server.get_transport(addr[0], addr[1], proto)
@@ -3034,7 +3075,7 @@ class SipInvite:
 
         req = SipMessage()
         req.method = "INVITE"
-        req.uri = remote_target or f"sip:{device_id}@{addr[0]}:{addr[1]}"
+        req.uri = request_uri or remote_target or f"sip:{device_id}@{addr[0]}:{addr[1]}"
         req.version = "SIP/2.0"
         req.headers["Via"] = f"SIP/2.0/{proto} {sip_via_host()}:{settings.SIP_PORT};rport;branch={branch}"
         req.headers["From"] = f"<sip:{settings.SIP_ID}@{sip_from_to_host()}>;tag={from_tag}"
@@ -3042,9 +3083,8 @@ class SipInvite:
         req.headers["Call-ID"] = call_id
         req.headers["CSeq"] = f"{cseq} INVITE"
         req.headers["Contact"] = f"<sip:{settings.SIP_ID}@{sip_host_for_contact()}:{settings.SIP_PORT}>"
-        route_set = list(getattr(dialog, "route_set", []) or [])
-        if route_set:
-            req.headers["Route"] = ", ".join(route_set)
+        if route_header:
+            req.headers["Route"] = route_header
         req.headers["Max-Forwards"] = "70"
         req.headers["User-Agent"] = settings.PROJECT_NAME
         # P1-fix [2026-07-17]: 携带 Session-Expires 头域进行保活协商
