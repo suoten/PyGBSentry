@@ -165,3 +165,85 @@ async def test_2xx_ack_confirms_original_invite_server_transaction():
     assert tx_key_from_request(ack) != tx.key
     await manager.confirm_transaction(tx_key_from_request(invite))
     assert tx.state == "Confirmed"
+
+
+@pytest.mark.parametrize(
+    ("cancel_via", "cancel_cseq", "expected"),
+    [
+        (
+            "SIP/2.0/UDP 192.0.2.30:5060;branch=z9hG4bK-invite",
+            "42 CANCEL",
+            True,
+        ),
+        (
+            "SIP/2.0/UDP 192.0.2.30:5060;branch=z9hG4bK-other",
+            "42 CANCEL",
+            False,
+        ),
+        (
+            "SIP/2.0/UDP 192.0.2.31:5060;branch=z9hG4bK-invite",
+            "42 CANCEL",
+            False,
+        ),
+        (
+            "SIP/2.0/UDP 192.0.2.30:5060;branch=z9hG4bK-invite",
+            "43 CANCEL",
+            False,
+        ),
+        (
+            "SIP/2.0/UDP 192.0.2.30:5060;branch=z9hG4bK-invite",
+            "42 INVITE",
+            False,
+        ),
+    ],
+)
+def test_cancel_matches_only_its_original_invite_transaction(
+    cancel_via, cancel_cseq, expected
+):
+    from app.sip.transactions import cancel_matches_invite
+
+    invite = SipMessage()
+    invite.method = "INVITE"
+    invite.uri = "sip:34020000002000000001@3402000000"
+    invite.headers["Via"] = "SIP/2.0/UDP 192.0.2.30:5060;branch=z9hG4bK-invite"
+    invite.headers["Call-ID"] = "cancel-match-call"
+    invite.headers["CSeq"] = "42 INVITE"
+    invite.headers["From"] = "<sip:caller@example.com>;tag=from-tag"
+    invite.headers["To"] = "<sip:callee@example.com>"
+
+    cancel = SipMessage()
+    cancel.method = "CANCEL"
+    cancel.uri = invite.uri
+    cancel.headers["Via"] = cancel_via
+    cancel.headers["Call-ID"] = invite.get_header("Call-ID")
+    cancel.headers["CSeq"] = cancel_cseq
+    cancel.headers["From"] = invite.get_header("From")
+    cancel.headers["To"] = invite.get_header("To")
+
+    assert cancel_matches_invite(cancel, invite) is expected
+
+
+def test_legacy_cancel_matching_requires_original_request_headers():
+    from app.sip.transactions import cancel_matches_invite
+
+    invite = SipMessage()
+    invite.method = "INVITE"
+    invite.uri = "sip:device@example.com"
+    invite.headers["Via"] = "SIP/2.0/UDP device.example:5060"
+    invite.headers["Call-ID"] = "legacy-cancel-call"
+    invite.headers["CSeq"] = "7 INVITE"
+    invite.headers["From"] = "<sip:caller@example.com>;tag=a"
+    invite.headers["To"] = "<sip:device@example.com>"
+
+    cancel = SipMessage()
+    cancel.method = "CANCEL"
+    cancel.uri = invite.uri
+    cancel.headers["Via"] = "SIP/2.0/UDP device.example:5060"
+    cancel.headers["Call-ID"] = invite.get_header("Call-ID")
+    cancel.headers["CSeq"] = "7 CANCEL"
+    cancel.headers["From"] = invite.get_header("From")
+    cancel.headers["To"] = invite.get_header("To")
+
+    assert cancel_matches_invite(cancel, invite) is True
+    cancel.headers["To"] = "<sip:other@example.com>"
+    assert cancel_matches_invite(cancel, invite) is False
