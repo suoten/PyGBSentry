@@ -167,3 +167,33 @@ async def test_local_cleanup_prunes_expired_failures_but_preserves_active_locks(
     assert "expired-failure" not in backend._device_auth_failures
     assert "expired-lock" not in backend._device_auth_locked
     assert "expired-lock" not in backend._device_auth_failures
+
+
+@pytest.mark.asyncio
+async def test_local_concurrent_success_clear_and_failures_preserve_lockout_invariants(monkeypatch):
+    import asyncio
+    from app.sip import state_backend
+
+    backend = state_backend.LocalSipStateBackend()
+    backend._device_auth_max_attempts = 3
+    backend._device_auth_window = 60
+    backend._device_auth_lock_duration = 30
+    backend._device_auth_max_size = 100
+    monkeypatch.setattr(state_backend.time, "monotonic", lambda: 6000.0)
+
+    await backend.record_device_auth_failure("racing-device")
+    await backend.record_device_auth_failure("racing-device")
+
+    await asyncio.gather(
+        backend.clear_device_auth_failures("racing-device"),
+        *(backend.record_device_auth_failure("racing-device") for _ in range(12)),
+    )
+
+    async with backend._device_auth_lock:
+        locked_until = backend._device_auth_locked.get("racing-device")
+        failures = backend._device_auth_failures.get("racing-device", [])
+        if locked_until is not None:
+            assert locked_until > 6000.0
+            assert failures == []
+        else:
+            assert len(failures) < backend._device_auth_max_attempts
