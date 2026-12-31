@@ -2476,8 +2476,9 @@ class SipInvite:
         req.headers["From"] = f"<sip:{settings.SIP_ID}@{sip_from_to_host()}>;tag={tag}"
         req.headers["To"] = f"<sip:{channel_id}@{sip_from_to_host()}>"
         req.headers["Call-ID"] = call_id
-        # FIX [2026-07-17 P1]: CSeq 单调递增（RFC 3261 §22.2）
-        req.headers["CSeq"] = f"{_next_cseq()} INVITE"
+        # Keep the initial in-dialog CSeq in the session and Dialog state.
+        invite_cseq = _next_cseq()
+        req.headers["CSeq"] = f"{invite_cseq} INVITE"
         req.headers["Contact"] = f"<sip:{settings.SIP_ID}@{sip_host_for_contact()}:{settings.SIP_PORT}>"
         req.headers["Content-Type"] = "application/sdp"
         req.headers["Max-Forwards"] = "70"
@@ -2643,7 +2644,7 @@ class SipInvite:
                         call_id=call_id,
                         from_tag=tag,
                         via_branch=branch,
-                        cseq=1,
+                        cseq=invite_cseq,
                         ssrc=ssrc,
                         media_server_id=node_id,
                         media_ip=media_ip,
@@ -2662,7 +2663,7 @@ class SipInvite:
                     stream_session.call_id = call_id
                     stream_session.from_tag = tag
                     stream_session.via_branch = branch
-                    stream_session.cseq = 1
+                    stream_session.cseq = invite_cseq
                     stream_session.ssrc = ssrc
                     stream_session.protocol = media_protocol
                     stream_session.media_server_id = node_id
@@ -2719,7 +2720,7 @@ class SipInvite:
             await dialog_manager.create_dialog(
                 call_id,
                 tag,
-                cseq=1,
+                cseq=invite_cseq,
                 session_data={
                     "asset_id": asset_id,
                     "resource_id": resource_id,
