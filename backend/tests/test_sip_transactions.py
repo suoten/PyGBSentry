@@ -134,7 +134,7 @@ def test_transaction_keys_distinguish_different_via_sent_by_values():
     assert tx_key_from_request(first) != tx_key_from_request(second)
 
 @pytest.mark.asyncio
-async def test_2xx_ack_confirms_original_invite_server_transaction():
+async def test_2xx_ack_does_not_confirm_original_invite_server_transaction():
     from app.sip.transactions import tx_key_from_request
 
     manager = SipServerTransactionManager()
@@ -161,10 +161,11 @@ async def test_2xx_ack_confirms_original_invite_server_transaction():
     ack.headers["Call-ID"] = invite.get_header("Call-ID")
     ack.headers["CSeq"] = invite.get_header("CSeq")
 
-    # 2xx ACK is a separate transaction; use the saved INVITE request key.
+    # 2xx ACK is a separate transaction and must not confirm the INVITE
+    # server transaction; it remains Accepted until Timer L expires.
     assert tx_key_from_request(ack) != tx.key
     await manager.confirm_transaction(tx_key_from_request(invite))
-    assert tx.state == "Confirmed"
+    assert tx.state == "Accepted"
 
 
 @pytest.mark.parametrize(
