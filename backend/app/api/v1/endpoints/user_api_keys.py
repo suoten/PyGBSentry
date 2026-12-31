@@ -97,6 +97,36 @@ async def _revoke_api_key_record(
     return result.rowcount != 0
 
 
+def _parse_api_key_expiry(value: str, *, now: datetime | None = None) -> datetime:
+    """Parse an expiry as UTC and return UTC-naive for the DateTime database column.
+
+    Naive input is interpreted as UTC, matching API-key authentication's
+    legacy handling of naive database timestamps.
+    """
+    try:
+        expires_at = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("expires_at must be a valid ISO datetime") from exc
+
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    else:
+        expires_at = expires_at.astimezone(timezone.utc)
+
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    else:
+        current = current.astimezone(timezone.utc)
+
+    if expires_at <= current:
+        raise ValueError("expires_at must be in the future")
+
+    # UserApiKey.expires_at is a timezone-naive SQLAlchemy DateTime column.
+    # Persist UTC-naive consistently; authentication treats naive values as UTC.
+    return expires_at.replace(tzinfo=None)
+
+
 def _normalize_list(value: Any) -> list[str]:
     if value is None:
         return []
@@ -269,8 +299,8 @@ async def create_api_key(
     expires_dt = None
     if expires_at:
         try:
-            expires_dt = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
-        except Exception:
+            expires_dt = _parse_api_key_expiry(expires_at)
+        except ValueError as exc:
             await safe_auth_audit(
                 db,
                 module="users",
@@ -283,7 +313,7 @@ async def create_api_key(
                 detail="invalid_expires_at",
                 extra_summary=f"subject_user_id={user_id}",
             )
-            raise HTTPException(status_code=400, detail="expires_at must be ISO datetime")
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     full_key, prefix = generate_api_key()
     _, raw = full_key.split(".", 1)
