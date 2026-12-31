@@ -4094,21 +4094,34 @@ async def handle_bye(message: SipMessage, addr: tuple, proto: str, transport):
             from app.sip.dialog_manager import dialog_manager as _dm
 
             _validated = False
-            for _tag in (bye_to_tag, bye_from_tag):
-                if _tag:
-                    _ok = await _dm.update_remote_seq(call_id, _tag, _cseq_num)
+            if ss_from_tag and ss_to_tag:
+                # StreamSession stores the original INVITE dialog orientation:
+                # From-tag is local and To-tag identifies this remote fork.
+                _ok = await _dm.update_remote_seq(
+                    call_id, ss_from_tag, _cseq_num, to_tag=ss_to_tag
+                )
+                _dlg = await _dm.get_dialog(call_id, ss_from_tag, ss_to_tag)
+                if _dlg is not None:
                     if _ok is False:
                         logger.error(f"BYE CSeq monotonic violation: call_id={call_id} cseq={_cseq_num}")
                         resp = create_response(message, 500, "CSeq Out of Order", received_addr=addr)
                         await send_response(transport, proto, addr, resp)
                         return
-                    # update_remote_seq 返回 True 可能是"对话存在且 CSeq 通过"或"对话不存在"
-                    # 需通过 dialog_manager.get_dialog 显式确认对话存在才视为已校验
-                    _dlg = await _dm.get_dialog(call_id, _tag)
-                    if _dlg is not None:
-                        _validated = True
-                        break
-                    # 对话不存在时继续尝试下一个 tag，避免短路穿透
+                    _validated = True
+            else:
+                # Legacy sessions without both tags retain the guarded fallback.
+                for _tag in (bye_to_tag, bye_from_tag):
+                    if _tag:
+                        _ok = await _dm.update_remote_seq(call_id, _tag, _cseq_num)
+                        if _ok is False:
+                            logger.error(f"BYE CSeq monotonic violation: call_id={call_id} cseq={_cseq_num}")
+                            resp = create_response(message, 500, "CSeq Out of Order", received_addr=addr)
+                            await send_response(transport, proto, addr, resp)
+                            return
+                        _dlg = await _dm.get_dialog(call_id, _tag)
+                        if _dlg is not None:
+                            _validated = True
+                            break
         except Exception as _cseq_err:
             logger.debug(f"BYE CSeq validation skipped: {_cseq_err}")
 
@@ -4283,10 +4296,11 @@ async def handle_bye(message: SipMessage, addr: tuple, proto: str, transport):
             # S-04 移除重复SSRC释放，finalize_stream_session内部已释放
             try:
                 ft = str(getattr(stream_session, "from_tag", "") or "")
+                tt = str(getattr(stream_session, "to_tag", "") or "")
                 if ft:
                     from app.sip.dialog_manager import dialog_manager
 
-                    await dialog_manager.terminate_dialog(call_id, ft)
+                    await dialog_manager.terminate_dialog(call_id, ft, tt)
             except Exception as dlg_err:
                 logger.warning(f"Dialog terminate on BYE failed: {dlg_err}")
         except Exception as e:
