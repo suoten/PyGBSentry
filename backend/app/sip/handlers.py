@@ -4342,15 +4342,15 @@ def init_handlers():
     start_storm_handler()
     invite_server_state.start()
 
-    async def _send_invite_server_request(transport, proto, addr, request):
-        if request.status_code is not None:
-            logger.warning(
-                "invite_server_state refused to send a SIP response through its request sender"
-            )
-            return False
-        return await send_sip_bytes(proto, transport, addr, request.to_bytes(), parsed_msg=request)
+    async def _send_invite_server_message(transport, proto, addr, message):
+        # INVITE final-response retransmissions must retain the response path
+        # (Via routing and transaction-state handling); BYE is a new request
+        # and must be sent to its resolved dialog next hop without Via rewriting.
+        if message.status_code is not None:
+            return await send_response(transport, proto, addr, message)
+        return await send_sip_bytes(proto, transport, addr, message.to_bytes(), parsed_msg=message)
 
-    invite_server_state.set_sender(_send_invite_server_request)
+    invite_server_state.set_sender(_send_invite_server_message)
     # 启动时从DB恢复活跃SSRC，防止进程重启后SSRC冲突
     from app.sip.ssrc_manager import ssrc_manager
 
