@@ -663,8 +663,8 @@ class InviteServerState:
                     logger.warning(f"invite_server_state: unable to resolve BYE next hop for call_id={call_id}")
                     return
                 dest_addr = addresses[0][4]
-            elif transport_proto == "TCP":
-                # An accepted TCP stream is safe to reuse only when the
+            elif transport_proto in ("TCP", "TLS"):
+                # An accepted TCP/TLS stream is safe to reuse only when the
                 # dialog next hop is the peer that owns that connection.
                 loop = asyncio.get_running_loop()
                 addresses = await loop.getaddrinfo(parsed_hop.hostname, next_port, type=socket.SOCK_STREAM)
