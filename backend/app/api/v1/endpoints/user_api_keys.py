@@ -71,11 +71,7 @@ async def _validate_delegated_scopes(
         tenant_id=_audit_tid(current_user),
         status_code=403,
         detail="delegated_scope_escalation",
-        extra_summary=(
-            f"subject_user_id={current_user.id}; "
-            f"caller_scopes={','.join(caller_scopes)}; "
-            f"requested_scopes={','.join(requested_scopes)}"
-        ),
+        extra_summary=(f"subject_user_id={current_user.id}; caller_scopes={','.join(caller_scopes)}; requested_scopes={','.join(requested_scopes)}"),
     )
     raise HTTPException(
         status_code=403,
