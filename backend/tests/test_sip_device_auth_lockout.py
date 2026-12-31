@@ -240,3 +240,20 @@ async def test_local_success_cleanup_does_not_clear_new_active_lock(monkeypatch)
 
     assert await backend.is_device_auth_locked("late-success") is True
     assert backend._device_auth_failures["late-success"] == [7000.0]
+
+
+@pytest.mark.asyncio
+async def test_rejected_digest_replay_counts_failure_only_for_known_identity(monkeypatch):
+    from app.sip import handlers
+
+    calls = []
+
+    async def record(gb_id):
+        calls.append(gb_id)
+
+    monkeypatch.setattr(handlers, "_record_auth_failure", record)
+
+    await handlers._record_known_device_auth_failure("known-device", True)
+    await handlers._record_known_device_auth_failure("unknown-device", False)
+
+    assert calls == ["known-device"]
