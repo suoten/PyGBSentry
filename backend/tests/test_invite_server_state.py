@@ -86,3 +86,22 @@ async def test_pop_by_call_id_removes_all_transactions_for_terminated_dialog():
 
     assert await state.pop_by_call_id(first.call_id) == 2
     assert set(state._items) == {state.key_for_message(other)}
+
+
+@pytest.mark.asyncio
+async def test_mark_cancelled_does_not_override_acked_or_final_invite():
+    state = InviteServerState()
+    acked = _invite("z9hG4bK-acked")
+    final = _invite("z9hG4bK-final")
+    await state.put(acked.call_id, acked, ("192.0.2.1", 5060), "UDP", None)
+    await state.put(final.call_id, final, ("192.0.2.2", 5060), "UDP", None)
+
+    acked_key = state.key_for_message(acked)
+    final_key = state.key_for_message(final)
+    state._items[acked_key].acked = True
+    state._items[final_key].final_response = object()
+
+    assert await state.mark_cancelled(acked_key) is None
+    assert await state.mark_cancelled(final_key) is None
+    assert state._items[acked_key].cancelled is False
+    assert state._items[final_key].cancelled is False
