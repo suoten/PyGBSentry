@@ -8,7 +8,7 @@ from app.api import deps
 from app.core.api_key import hash_api_key
 
 
-def _request(headers=()):
+def _request(headers=(), client=("127.0.0.1", 12345)):
     return Request(
         {
             "type": "http",
@@ -20,7 +20,7 @@ def _request(headers=()):
             "raw_path": b"/protected",
             "query_string": b"",
             "headers": list(headers),
-            "client": ("127.0.0.1", 12345),
+            "client": client,
             "server": ("testserver", 80),
         }
     )
@@ -186,3 +186,172 @@ async def test_api_key_cannot_override_subject_user_tenant(monkeypatch):
     assert user.tenant_id == "tenant-b"
     assert any(item.get("detail") == "tenant_mismatch" for item in audits)
     assert db.executed == 2
+
+
+
+@pytest.mark.asyncio
+async def test_api_key_ip_allowlist_accepts_matching_client(monkeypatch):
+    raw_key = "high-entropy-test-secret"
+    api_key = f"pgs_testpref.{raw_key}"
+    user_api_key = SimpleNamespace(
+        id="key-id",
+        key_prefix="testpref",
+        hashed_key=hash_api_key(raw_key, deps.settings.SECRET_KEY),
+        is_active=True,
+        revoked_at=None,
+        expires_at=None,
+        user_id="user-id",
+        tenant_id="tenant-a",
+        allowed_ips='["192.0.2.0/24"]',
+        scopes='["records.view"]',
+    )
+    user = SimpleNamespace(id="user-id", is_active=True, username="api-user", tenant_id="tenant-a")
+    db = _AuthDB([_Result(all_items=[user_api_key]), _Result(first_item=user)])
+    usage_session = _KeyUsageSession()
+
+    async def no_audit(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(deps, "safe_auth_audit", no_audit)
+    monkeypatch.setattr("app.db.session.AsyncSessionLocal", lambda: usage_session)
+
+    result = await deps.get_current_user(
+        request=_request([(b"x-api-key", api_key.encode())], client=("192.0.2.42", 12345)),
+        db=db,
+        token=None,
+    )
+
+    assert result is user
+    assert user.tenant_id == "tenant-a"
+
+
+@pytest.mark.asyncio
+async def test_api_key_ip_allowlist_rejects_non_matching_client(monkeypatch):
+    raw_key = "high-entropy-test-secret"
+    api_key = f"pgs_testpref.{raw_key}"
+    user_api_key = SimpleNamespace(
+        id="key-id",
+        key_prefix="testpref",
+        hashed_key=hash_api_key(raw_key, deps.settings.SECRET_KEY),
+        is_active=True,
+        revoked_at=None,
+        expires_at=None,
+        user_id="user-id",
+        tenant_id="tenant-a",
+        allowed_ips='["192.0.2.0/24"]',
+        scopes="[]",
+    )
+    user = SimpleNamespace(id="user-id", is_active=True, username="api-user", tenant_id="tenant-a")
+    db = _AuthDB([_Result(all_items=[user_api_key]), _Result(first_item=user)])
+    audits = []
+
+    async def capture_audit(*args, **kwargs):
+        audits.append(kwargs)
+
+    monkeypatch.setattr(deps, "safe_auth_audit", capture_audit)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await deps.get_current_user(
+            request=_request([(b"x-api-key", api_key.encode())], client=("198.51.100.10", 12345)),
+            db=db,
+            token=None,
+        )
+
+    assert exc_info.value.status_code == 401
+    assert any(item.get("detail") == "ip_not_allowed" for item in audits)
+
+
+@pytest.mark.asyncio
+async def test_api_key_ip_allowlist_invalid_configuration_fails_closed(monkeypatch):
+    raw_key = "high-entropy-test-secret"
+    api_key = f"pgs_testpref.{raw_key}"
+    user_api_key = SimpleNamespace(
+        id="key-id",
+        key_prefix="testpref",
+        hashed_key=hash_api_key(raw_key, deps.settings.SECRET_KEY),
+        is_active=True,
+        revoked_at=None,
+        expires_at=None,
+        user_id="user-id",
+        tenant_id="tenant-a",
+        allowed_ips='["not-an-ip"]',
+        scopes="[]",
+    )
+    user = SimpleNamespace(id="user-id", is_active=True, username="api-user", tenant_id="tenant-a")
+    db = _AuthDB([_Result(all_items=[user_api_key]), _Result(first_item=user)])
+    audits = []
+
+    async def capture_audit(*args, **kwargs):
+        audits.append(kwargs)
+
+    monkeypatch.setattr(deps, "safe_auth_audit", capture_audit)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await deps.get_current_user(
+            request=_request([(b"x-api-key", api_key.encode())]),
+            db=db,
+            token=None,
+        )
+
+    assert exc_info.value.status_code == 401
+    assert any(item.get("detail") == "invalid_ip_allowlist" for item in audits)
+
+
+@pytest.mark.asyncio
+async def test_api_key_scope_limits_superuser_permission_dependency(monkeypatch):
+    from app.api.deps import require_permission
+
+    async def no_audit(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(deps, "safe_auth_audit", no_audit)
+    request = _request()
+    request.state.auth_method = "api_key"
+    request.state.api_key_id = "key-id"
+    request.state.api_key_scopes = ["records.view"]
+    superuser = SimpleNamespace(is_superuser=True, tenant_id="tenant-a", username="root")
+
+    checker = require_permission("records.manage")
+    with pytest.raises(HTTPException) as exc_info:
+        await checker(request=request, current_user=superuser, db=_AuthDB([]))
+
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_api_key_scope_allows_matching_superuser_permission():
+    from app.api.deps import require_permission
+
+    request = _request()
+    request.state.auth_method = "api_key"
+    request.state.api_key_id = "key-id"
+    request.state.api_key_scopes = ["records.view"]
+    superuser = SimpleNamespace(is_superuser=True, tenant_id="tenant-a", username="root")
+
+    result = await require_permission("records.view")(
+        request=request,
+        current_user=superuser,
+        db=_AuthDB([]),
+    )
+
+    assert result is superuser
+
+
+
+@pytest.mark.asyncio
+async def test_empty_api_key_scopes_preserve_legacy_unrestricted_permissions():
+    from app.api.deps import require_permission
+
+    request = _request()
+    request.state.auth_method = "api_key"
+    request.state.api_key_id = "legacy-key"
+    request.state.api_key_scopes = []
+    superuser = SimpleNamespace(is_superuser=True, tenant_id="tenant-a", username="root")
+
+    result = await require_permission("records.manage")(
+        request=request,
+        current_user=superuser,
+        db=_AuthDB([]),
+    )
+
+    assert result is superuser

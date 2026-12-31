@@ -1,3 +1,4 @@
+import ipaddress
 import json
 from datetime import datetime, timezone
 from typing import Any
@@ -25,6 +26,7 @@ class ApiKeyCreateRequest(BaseModel):
     tenant_id: str | None = None
     expires_at: str | None = None
     allowed_scopes: list[str] | None = None
+    allowed_ips: list[str] | None = None
 
 
 def _audit_tid(user: User) -> str:
@@ -45,6 +47,19 @@ def _normalize_list(value: Any) -> list[str]:
     return [s] if s else []
 
 
+def _normalize_allowed_ips(value: Any) -> list[str]:
+    normalized: list[str] = []
+    for item in _normalize_list(value):
+        try:
+            network = ipaddress.ip_network(item, strict=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid allowed IP or CIDR: {item}") from exc
+        canonical = str(network)
+        if canonical not in normalized:
+            normalized.append(canonical)
+    return normalized
+
+
 @router.get("/me")
 async def list_my_api_keys(
     db: AsyncSession = Depends(get_db),
@@ -61,8 +76,12 @@ async def list_my_api_keys(
     for k in items:
         try:
             scopes = json.loads(k.scopes or "[]")
-        except Exception:
+        except (TypeError, ValueError):
             scopes = []
+        try:
+            allowed_ips = json.loads(k.allowed_ips or "[]")
+        except (TypeError, ValueError):
+            allowed_ips = []
         data.append(
             {
                 "id": k.id,
@@ -71,6 +90,7 @@ async def list_my_api_keys(
                 "user_id": k.user_id,
                 "key_prefix": k.key_prefix,
                 "scopes": scopes if isinstance(scopes, list) else [],
+                "allowed_ips": allowed_ips if isinstance(allowed_ips, list) else [],
                 "expires_at": k.expires_at,
                 "is_active": bool(k.is_active) and k.revoked_at is None,
                 "revoked_at": k.revoked_at,
@@ -156,12 +176,27 @@ async def create_api_key(
             tenant_id=current_tenant_id,
             status_code=403,
             detail="subject_tenant_mismatch",
-            extra_summary=f"subject_user_id={user_id}; subject_tenant_id={target_tenant_id}; requested_tenant_id={tenant_id}",
+            extra_summary=(f"subject_user_id={user_id}; subject_tenant_id={target_tenant_id}; requested_tenant_id={tenant_id}"),
         )
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    scopes = _normalize_list(payload.allowed_scopes)
-    allowed_ips = _normalize_list(getattr(payload, "allowed_ips", None))
+    scopes = sorted({scope.lower() for scope in _normalize_list(payload.allowed_scopes)})
+    try:
+        allowed_ips = _normalize_allowed_ips(payload.allowed_ips)
+    except HTTPException:
+        await safe_auth_audit(
+            db,
+            module="users",
+            action="api_key_create",
+            source="api_key",
+            operator=current_user.username or "unknown",
+            result="failed",
+            tenant_id=current_tenant_id,
+            status_code=400,
+            detail="invalid_allowed_ips",
+            extra_summary=f"subject_user_id={user_id}",
+        )
+        raise
     expires_at = payload.expires_at
     expires_dt = None
     if expires_at:
@@ -219,6 +254,7 @@ async def create_api_key(
         "user_id": record.user_id,
         "key_prefix": record.key_prefix,
         "scopes": scopes,
+        "allowed_ips": allowed_ips,
         "expires_at": record.expires_at,
         "created_at": record.created_at,
         "api_key": full_key,

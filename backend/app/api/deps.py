@@ -1,3 +1,6 @@
+import ipaddress
+import json
+
 from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordBearer
 from loguru import logger
@@ -214,6 +217,77 @@ async def get_current_user(
         )
         raise credentials_exception
 
+    # An empty allowlist preserves compatibility with existing unrestricted keys.
+    # When configured, only the direct TCP peer address is trusted; forwarded
+    # headers are intentionally ignored because they are client-controlled unless
+    # a separately configured trusted-proxy layer has normalized the ASGI client.
+    try:
+        allowed_ips = json.loads(getattr(matched, "allowed_ips", None) or "[]")
+        if not isinstance(allowed_ips, list):
+            raise ValueError("allowed_ips must be a JSON list")
+        allowed_ips = [str(value).strip() for value in allowed_ips if str(value).strip()]
+        if allowed_ips:
+            client_host = request.client.host if request.client else None
+            client_ip = ipaddress.ip_address(client_host) if client_host else None
+            if client_ip is None:
+                raise ValueError("client address unavailable")
+            networks = [ipaddress.ip_network(value, strict=False) for value in allowed_ips]
+            if not any(client_ip.version == network.version and client_ip in network for network in networks):
+                await safe_auth_audit(
+                    db,
+                    module="auth",
+                    action="api_key_auth",
+                    source="api_key",
+                    operator=user.username or "unknown",
+                    result="failed",
+                    tenant_id=key_tenant_id,
+                    status_code=401,
+                    detail="ip_not_allowed",
+                    extra_summary=f"key_id={matched.id}; client_ip={client_ip}",
+                )
+                raise credentials_exception
+    except HTTPException:
+        raise
+    except (ValueError, TypeError, AttributeError) as exc:
+        logger.warning("API Key IP allowlist validation failed for key {}: {}", matched.id, exc)
+        await safe_auth_audit(
+            db,
+            module="auth",
+            action="api_key_auth",
+            source="api_key",
+            operator=user.username or "unknown",
+            result="failed",
+            tenant_id=key_tenant_id,
+            status_code=401,
+            detail="invalid_ip_allowlist",
+            extra_summary=f"key_id={matched.id}",
+        )
+        raise credentials_exception
+
+    try:
+        scopes = json.loads(getattr(matched, "scopes", None) or "[]")
+        if not isinstance(scopes, list) or any(not isinstance(scope, str) for scope in scopes):
+            raise ValueError("scopes must be a JSON string list")
+        scopes = sorted({scope.strip().lower() for scope in scopes if scope.strip()})
+    except (ValueError, TypeError):
+        await safe_auth_audit(
+            db,
+            module="auth",
+            action="api_key_auth",
+            source="api_key",
+            operator=user.username or "unknown",
+            result="failed",
+            tenant_id=key_tenant_id,
+            status_code=401,
+            detail="invalid_scopes",
+            extra_summary=f"key_id={matched.id}",
+        )
+        raise credentials_exception
+
+    request.state.auth_method = "api_key"
+    request.state.api_key_id = matched.id
+    request.state.api_key_scopes = scopes
+
     # API keys may authenticate only their subject's own tenant. Never rewrite
     # the User ORM tenant from key metadata: doing so would turn a mismatched
     # key record into cross-tenant impersonation.
@@ -340,6 +414,27 @@ def require_permission(permission: str):
         db: AsyncSession = Depends(get_db),
     ) -> User:
         """Internal helper:  checker."""
+        # API-key scopes are an additional ceiling over the user's RBAC grants.
+        # Empty scopes retain legacy unrestricted behavior; non-empty scopes must
+        # explicitly include this permission or the wildcard.
+        if getattr(request.state, "auth_method", None) == "api_key":
+            api_key_scopes = getattr(request.state, "api_key_scopes", [])
+            if api_key_scopes and "*" not in api_key_scopes and required not in api_key_scopes:
+                tid = (current_user.tenant_id or "default").strip() or "default"
+                await safe_auth_audit(
+                    db,
+                    module="auth",
+                    action="api_key_scope_denied",
+                    source="api_key",
+                    operator=current_user.username or "unknown",
+                    result="failed",
+                    tenant_id=tid,
+                    status_code=403,
+                    detail="scope_denied",
+                    extra_summary=f"key_id={getattr(request.state, 'api_key_id', 'unknown')}; required={required}; scopes={','.join(api_key_scopes)}",
+                )
+                raise HTTPException(status_code=403, detail="API key scope does not grant this permission")
+
         if current_user.is_superuser:
             return current_user
 
