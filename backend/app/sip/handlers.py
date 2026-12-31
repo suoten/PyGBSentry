@@ -820,6 +820,7 @@ def _format_auth_failure_diag(
     expected_match_server_realm: bool,
 ) -> str:
     """Format useful REGISTER failure diagnostics without logging credentials or digests."""
+
     def safe(value: object) -> str:
         if value is None:
             return ""
