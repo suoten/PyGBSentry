@@ -245,3 +245,50 @@ async def test_confirmed_dialog_persists_initial_cseq_contact_and_uac_route_set(
         "<sip:edge-b.example;lr>",
         "<sip:edge-a.example;lr>",
     ]
+
+
+@pytest.mark.asyncio
+async def test_update_remote_target_changes_only_selected_fork():
+    manager = DialogManager()
+    await manager.create_dialog("fork-target-update", "local-tag", cseq=7)
+    await manager.confirm_dialog(
+        "fork-target-update",
+        "local-tag",
+        "remote-a",
+        cseq=7,
+        remote_target="sip:old-a.example",
+    )
+    await manager.confirm_dialog(
+        "fork-target-update",
+        "local-tag",
+        "remote-b",
+        cseq=7,
+        remote_target="sip:old-b.example",
+    )
+
+    updated = await manager.update_remote_target(
+        "fork-target-update",
+        "local-tag",
+        "sip:new-a.example;transport=tcp",
+        "remote-a",
+    )
+    first = await manager.get_dialog("fork-target-update", "local-tag", "remote-a")
+    second = await manager.get_dialog("fork-target-update", "local-tag", "remote-b")
+
+    assert updated is True
+    assert first.remote_target == "sip:new-a.example;transport=tcp"
+    assert second.remote_target == "sip:old-b.example"
+
+
+@pytest.mark.asyncio
+async def test_update_remote_target_rejects_empty_or_missing_dialog():
+    manager = DialogManager()
+    await manager.create_dialog("fork-target-empty", "local-tag", cseq=1)
+    await manager.confirm_dialog("fork-target-empty", "local-tag", "remote-a")
+
+    assert not await manager.update_remote_target(
+        "fork-target-empty", "local-tag", "", "remote-a"
+    )
+    assert not await manager.update_remote_target(
+        "missing-call", "local-tag", "sip:target.example", "remote-a"
+    )
