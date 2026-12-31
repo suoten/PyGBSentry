@@ -138,3 +138,5 @@ async def test_cancel_claim_prevents_later_invite_200_response():
     assert await state.mark_cancelled(key) is not None
     assert await state.claim_final_response(key, ok) is False
     assert await state.claim_final_response(key, terminated) is True
+    # The CANCEL handler and INVITE handler must not both send 487.
+    assert await state.claim_final_response(key, terminated) is False
