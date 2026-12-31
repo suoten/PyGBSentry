@@ -143,6 +143,30 @@ class TestRedisRegisterCallIdDeregistration:
         await backend.clear_register_call_id("device-reuse")
         assert client.deleted == [f"{backend._register_call_id_prefix}device-reuse"]
 
+    @pytest.mark.asyncio
+    async def test_refresh_register_call_id_uses_atomic_compare_and_expire(self, monkeypatch):
+        from app.sip.state_backend_redis import RedisSipStateBackend, _LUA_REFRESH_REGISTER_CALL_ID
+
+        class FakeRedis:
+            def __init__(self):
+                self.calls = []
+
+            async def eval(self, script, numkeys, key, call_id, ttl):
+                self.calls.append((script, numkeys, key, call_id, ttl))
+                return 1 if call_id == "call-a" else 0
+
+        backend = RedisSipStateBackend()
+        client = FakeRedis()
+        monkeypatch.setattr(backend, "_get_client", lambda: client)
+
+        assert await backend.refresh_register_call_id("device-a", "call-a", ttl=180) is True
+        assert await backend.refresh_register_call_id("device-a", "call-b", ttl=180) is False
+        assert len(client.calls) == 2
+        assert all(call[0] == _LUA_REFRESH_REGISTER_CALL_ID for call in client.calls)
+        assert client.calls[0][1:] == (
+            1, f"{backend._register_call_id_prefix}device-a", "call-a", 180
+        )
+
 
 class TestSipStateBackendFactory:
     def test_get_local_backend(self, monkeypatch):
