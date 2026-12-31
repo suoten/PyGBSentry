@@ -431,7 +431,10 @@ def require_permission(permission: str):
                     tenant_id=tid,
                     status_code=403,
                     detail="scope_denied",
-                    extra_summary=f"key_id={getattr(request.state, 'api_key_id', 'unknown')}; required={required}; scopes={','.join(api_key_scopes)}",
+                    extra_summary=(
+                        f"key_id={getattr(request.state, 'api_key_id', 'unknown')}; "
+                        f"required={required}; scopes={','.join(api_key_scopes)}"
+                    ),
                 )
                 raise HTTPException(status_code=403, detail="API key scope does not grant this permission")
 
