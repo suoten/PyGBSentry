@@ -56,10 +56,18 @@ class LocalSipStateBackend:
         self._auth_failure_ttl = 300
         self._auth_failure_max_size = _auth_failure_max
         try:
-            self._device_auth_window = max(1, int(settings.SIP_DIGEST_FAIL_WINDOW_SECONDS))
-            self._device_auth_max_attempts = max(1, int(settings.SIP_DIGEST_FAIL_MAX_ATTEMPTS))
-            self._device_auth_lock_duration = max(1, int(settings.SIP_DIGEST_FAIL_LOCK_DURATION))
-            self._device_auth_max_size = max(1, int(settings.SIP_DIGEST_FAIL_TRACKER_MAX_SIZE))
+            self._device_auth_window = max(
+                1, int(settings.SIP_DIGEST_FAIL_WINDOW_SECONDS)
+            )
+            self._device_auth_max_attempts = max(
+                1, int(settings.SIP_DIGEST_FAIL_MAX_ATTEMPTS)
+            )
+            self._device_auth_lock_duration = max(
+                1, int(settings.SIP_DIGEST_FAIL_LOCK_DURATION)
+            )
+            self._device_auth_max_size = max(
+                1, int(settings.SIP_DIGEST_FAIL_TRACKER_MAX_SIZE)
+            )
         except Exception:
             self._device_auth_window = 300
             self._device_auth_max_attempts = 10
@@ -231,7 +239,11 @@ class LocalSipStateBackend:
                 self._device_auth_locked.pop(key, None)
                 self._device_auth_failures.pop(key, None)
 
-            failures = [stamp for stamp in self._device_auth_failures.get(key, []) if now - stamp < self._device_auth_window]
+            failures = [
+                stamp
+                for stamp in self._device_auth_failures.get(key, [])
+                if now - stamp < self._device_auth_window
+            ]
             failures.append(now)
             self._device_auth_failures[key] = failures
             if len(failures) >= self._device_auth_max_attempts:
