@@ -70,3 +70,19 @@ async def test_find_context_selects_matching_transaction_among_shared_call_id():
 
     assert selected_key == state.key_for_message(second)
     assert selected.message is second
+
+
+@pytest.mark.asyncio
+async def test_pop_by_call_id_removes_all_transactions_for_terminated_dialog():
+    state = InviteServerState()
+    first = _invite("z9hG4bK-bye-one")
+    second = _invite("z9hG4bK-bye-two")
+    other = _invite("z9hG4bK-other-dialog")
+    other.headers["Call-ID"] = "other-dialog-call"
+
+    await state.put(first.call_id, first, ("192.0.2.1", 5060), "UDP", None)
+    await state.put(second.call_id, second, ("192.0.2.2", 5060), "UDP", None)
+    await state.put(other.call_id, other, ("192.0.2.3", 5060), "UDP", None)
+
+    assert await state.pop_by_call_id(first.call_id) == 2
+    assert set(state._items) == {state.key_for_message(other)}
