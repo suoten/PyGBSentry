@@ -800,16 +800,21 @@ def _sanitize_preview_text(text: str) -> str:
     return preview
 
 
+def _sanitize_trace_id(value: str) -> str:
+    """Keep untrusted SIP identifiers safe and bounded for log output."""
+    return re.sub(r"[\x00-\x1f\x7f]+", "_", value or "").strip()[:128]
+
+
 def _sip_trace_id(message: SipMessage | None) -> str:
     if message is None:
         return ""
     call_id = (message.get_header("Call-ID") or "").strip()
     if call_id:
-        return call_id
+        return _sanitize_trace_id(call_id)
     cseq = (message.get_header("CSeq") or "").strip()
     frm = (message.get_header("From") or "").strip()
     method = (message.method or "").strip()
-    return f"{method}|{cseq}|{frm}"[:128]
+    return _sanitize_trace_id(f"{method}|{cseq}|{frm}")
 
 
 def _log_with_trace(level: str, msg: str, message: SipMessage | None = None) -> None:
