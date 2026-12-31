@@ -568,34 +568,60 @@ class InviteServerState:
             await result
 
     async def _send_bye_on_timeout(self, call_id: str) -> None:
-        """Timer H 超时后发送 BYE 拆除对话。"""
+        """Send an in-dialog BYE after a 2xx ACK timeout."""
         async with self._lock:
             ctx = self._items.get(self._resolve_key_locked(call_id))
-            if ctx is None or ctx.message is None:
+            if ctx is None or ctx.message is None or ctx.final_response is None:
                 return
-            # 构造 BYE 消息
             try:
+                import secrets
+
+                from app.core.config import settings
                 from app.sip.message import SipMessage
+
+                invite = ctx.message
+                response = ctx.final_response
+                contact = invite.get_header("Contact") or invite.get_header("m") or ""
+                contact_match = re.search(r"<\\s*([^>]+?)\\s*>", contact)
+                remote_target = contact_match.group(1).strip() if contact_match else contact.split(",", 1)[0].strip()
+                remote_target = re.split(r"\\s*;\\s*(?:expires|q)\\s*=", remote_target, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+                remote_from = invite.get_header("From") or ""
+                local_to = response.get_header("To") or ""
+                remote_tag = re.search(r"(?:^|;)\\s*tag=([^;\\s]+)", remote_from, re.IGNORECASE)
+                local_tag = re.search(r"(?:^|;)\\s*tag=([^;\\s]+)", local_to, re.IGNORECASE)
+                call_id_header = invite.get_header("Call-ID") or ""
+                if not remote_target or not remote_tag or not local_tag or not call_id_header:
+                    logger.warning(f"invite_server_state: cannot build dialog BYE without Contact/tags for call_id={call_id}")
+                    return
 
                 bye = SipMessage()
                 bye.method = "BYE"
-                # 使用原始 INVITE 的 Request-URI
-                bye.uri = ctx.message.uri or ""
+                bye.uri = remote_target
                 bye.version = "SIP/2.0"
-                # 复制对话标识头
-                for hdr in ("Via", "From", "To", "Call-ID", "CSeq"):
-                    val = ctx.message.get_header(hdr) or ""
-                    if val:
-                        if hdr == "CSeq":
-                            # CSeq 序号 +1，方法改为 BYE
-                            parts = val.split(None, 1)
-                            try:
-                                cseq_num = int(parts[0]) if parts else 1
-                            except ValueError:
-                                cseq_num = 1
-                            bye.headers[hdr] = f"{cseq_num + 1} BYE"
-                        else:
-                            bye.headers[hdr] = val
+                bye.headers["From"] = local_to
+                bye.headers["To"] = remote_from
+                bye.headers["Call-ID"] = call_id_header
+                try:
+                    from app.sip.dialog_manager import dialog_manager
+
+                    cseq_num = await dialog_manager.next_cseq(call_id_header, remote_tag.group(1))
+                except Exception as cseq_err:
+                    logger.debug(f"invite_server_state: dialog CSeq lookup failed: {cseq_err}")
+                    cseq_num = None
+                bye.headers["CSeq"] = f"{cseq_num or 1} BYE"
+
+                transport_proto = (ctx.proto or "UDP").upper()
+                via_proto = "TLS" if transport_proto == "TLS" else transport_proto
+                bye.headers["Via"] = (
+                    f"SIP/2.0/{via_proto} {settings.SIP_DOMAIN}:{settings.SIP_PORT};"
+                    f"branch=z9hG4bK{secrets.token_hex(12)}"
+                )
+                record_routes = invite.get_header("Record-Route") or ""
+                if record_routes:
+                    routes = re.findall(r"<[^>]+>(?:\\s*;[^,]*)?|[^,]+", record_routes)
+                    routes = [route.strip() for route in reversed(routes) if route.strip()]
+                    if routes:
+                        bye.headers["Route"] = ", ".join(routes)
                 bye.headers["Max-Forwards"] = "70"
             except Exception as e:
                 logger.warning(f"invite_server_state: failed to build BYE for call_id={call_id}: {e}")
