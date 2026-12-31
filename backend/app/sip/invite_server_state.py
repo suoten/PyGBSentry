@@ -377,6 +377,22 @@ class InviteServerState:
             ctx.retransmit_task = None
         return ctx
 
+    async def pop_by_call_id(self, call_id: str) -> int:
+        """Remove every INVITE transaction belonging to a terminated dialog."""
+        if not call_id:
+            return 0
+        async with self._lock:
+            keys = [
+                key for key, ctx in self._items.items()
+                if (getattr(ctx.message, "call_id", "") or ctx.message.get_header("Call-ID") or "") == call_id
+            ]
+            contexts = [self._items.pop(key) for key in keys]
+        for ctx in contexts:
+            if ctx.retransmit_task:
+                ctx.retransmit_task.cancel()
+                ctx.retransmit_task = None
+        return len(contexts)
+
     async def is_cancelled(self, call_id: str) -> bool:
         """检查事务是否已被 CANCEL。"""
         async with self._lock:
