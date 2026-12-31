@@ -3921,9 +3921,7 @@ async def handle_cancel(message: SipMessage, addr: tuple, proto: str, transport)
     from app.sip.invite_server_state import invite_server_state
     from app.sip.transactions import cancel_matches_invite
 
-    state_key, ctx = await invite_server_state.find_context(
-        call_id, lambda candidate: cancel_matches_invite(message, candidate.message)
-    )
+    state_key, ctx = await invite_server_state.find_context(call_id, lambda candidate: cancel_matches_invite(message, candidate.message))
     if ctx is None or state_key is None:
         resp = create_response(message, 481, "Call/Transaction Does Not Exist", received_addr=addr)
         await send_response(transport, proto, addr, resp)
@@ -3969,8 +3967,7 @@ async def handle_ack(message: SipMessage, addr: tuple, proto: str, transport):
 
     state_key, ctx = await invite_server_state.find_context(
         call_id,
-        lambda candidate: candidate.final_response is not None
-        and ack_matches_invite(message, candidate.message, candidate.final_response),
+        lambda candidate: candidate.final_response is not None and ack_matches_invite(message, candidate.message, candidate.final_response),
     )
     if ctx is None or state_key is None:
         logger.debug(f"Ignoring ACK without a unique matching INVITE context: call_id={call_id}")
