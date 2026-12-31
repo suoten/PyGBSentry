@@ -3104,9 +3104,7 @@ class SipInvite:
         dialog.cseq = cseq
         try:
             async with AsyncSessionLocal() as db:
-                result = await db.execute(
-                    select(StreamSession).where(StreamSession.call_id == call_id)
-                )
+                result = await db.execute(select(StreamSession).where(StreamSession.call_id == call_id))
                 stream_session = result.scalars().first()
                 if stream_session and cseq > int(stream_session.cseq or 0):
                     stream_session.cseq = cseq
