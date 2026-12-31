@@ -401,18 +401,14 @@ def on_invite_response(
                 # UAC 侧 local_role=uac；refresher 未指定时按 RFC 4028 默认 uac 刷新
                 refresher_role = (se_refresher or "uac") if se_seconds > 0 else ""
 
-                async def _setup_session_dialog(
-                    _cid: str, _ft: str, _tt: str, _exp: int, _ref: str
-                ) -> None:
+                async def _setup_session_dialog(_cid: str, _ft: str, _tt: str, _exp: int, _ref: str) -> None:
                     """Confirm this fork before attaching its independent Session Timer."""
                     try:
                         dialog = await _dm.confirm_dialog(
                             _cid, _ft, _tt, route_set=route_set
                         )
                         if dialog is None:
-                            logger.warning(
-                                f"on_invite_response: failed to confirm dialog call_id={_cid} to_tag={_tt}"
-                            )
+                            logger.warning(f"on_invite_response: failed to confirm dialog call_id={_cid} to_tag={_tt}")
                             return
                         ok_set = await _dm.set_session_timer(
                             _cid,
@@ -425,13 +421,9 @@ def on_invite_response(
                         if ok_set:
                             # Each fork owns a separate timer task.
                             _dm.start_session_timer(_cid, _ft, _tt)
-                            logger.debug(
-                                f"on_invite_response: session timer started call_id={_cid} to_tag={_tt} expires={_exp} refresher={_ref}"
-                            )
+                            logger.debug(f"on_invite_response: session timer started call_id={_cid} to_tag={_tt} expires={_exp} refresher={_ref}")
                     except Exception as _se_set_err:
-                        logger.warning(
-                            f"on_invite_response: failed to set session timer call_id={_cid} to_tag={_tt}: {_se_set_err}"
-                        )
+                        logger.warning(f"on_invite_response: failed to set session timer call_id={_cid} to_tag={_tt}: {_se_set_err}")
 
                 fire_and_forget(
                     _setup_session_dialog(call_id, from_tag, to_tag, se_seconds, refresher_role),
