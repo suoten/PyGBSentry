@@ -48,7 +48,8 @@ async def test_invite_server_state_retransmission_reuses_same_transaction_contex
     original = state._items[key]
 
     retransmission = _invite("z9hG4bK-repeat")
-    await state.put(retransmission.call_id, retransmission, ("192.0.2.1", 5060), "UDP", None)
+    result = await state.put(retransmission.call_id, retransmission, ("192.0.2.1", 5060), "UDP", None)
+    assert result == "retransmitted_processing"
 
     assert len(state._items) == 1
     assert state._items[key] is original
