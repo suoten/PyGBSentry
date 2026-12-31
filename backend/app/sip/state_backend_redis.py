@@ -254,12 +254,25 @@ local index_key = KEYS[1]
 local failure_prefix = ARGV[1]
 local lock_prefix = ARGV[2]
 local cutoff = tonumber(ARGV[3])
+local now = tonumber(ARGV[4])
+local fallback_ttl = math.max(1, tonumber(ARGV[5]) or 1)
 local stale_ids = redis.call('ZRANGEBYSCORE', index_key, '-inf', cutoff)
+local removed = 0
 for _, gb_id in ipairs(stale_ids) do
     redis.call('DEL', failure_prefix .. gb_id)
-    redis.call('DEL', lock_prefix .. gb_id)
+    local lock_key = lock_prefix .. gb_id
+    if redis.call('EXISTS', lock_key) == 1 then
+        -- The index can become stale independently of the lock key. Preserve
+        -- active security state and move its index score beyond lock expiry.
+        local ttl = redis.call('TTL', lock_key)
+        if ttl < 1 then
+            ttl = fallback_ttl
+        end
+        redis.call('ZADD', index_key, now + ttl, gb_id)
+    else
+        removed = removed + redis.call('ZREM', index_key, gb_id)
+    end
 end
-local removed = redis.call('ZREMRANGEBYSCORE', index_key, '-inf', cutoff)
 if redis.call('ZCARD', index_key) == 0 then
     redis.call('DEL', index_key)
 end
