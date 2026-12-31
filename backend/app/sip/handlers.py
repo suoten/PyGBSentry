@@ -3889,29 +3889,17 @@ async def handle_notify(message: SipMessage, addr: tuple, proto: str, transport)
 async def handle_cancel(message: SipMessage, addr: tuple, proto: str, transport):
     _bg_create_task(plugin_manager.emit(HOOK_ON_SIP_RECEIVE, message, addr, proto))
     call_id = message.call_id
-    # S-05 CANCEL 未验证 Via branch 是否与原始 INVITE 匹配（RFC 3261 Section 9.1）
-    cancel_via = message.get_header("Via") or ""
-    cancel_branch = ""
-    via_match = re.search(r";branch=([^;]+)", cancel_via, re.IGNORECASE)
-    if via_match:
-        cancel_branch = via_match.group(1).strip()
     if call_id:
         from app.sip.invite_server_state import invite_server_state
+        from app.sip.transactions import cancel_matches_invite
 
-        # Verify Via branch matches the original INVITE's branch
         async with invite_server_state._lock:
             ctx = invite_server_state._items.get(call_id)
-        if ctx and ctx.message:
-            inv_via = ctx.message.get_header("Via") or ""
-            inv_branch = ""
-            inv_match = re.search(r";branch=([^;]+)", inv_via, re.IGNORECASE)
-            if inv_match:
-                inv_branch = inv_match.group(1).strip()
-            if cancel_branch and inv_branch and cancel_branch != inv_branch:
-                logger.warning(f"CANCEL Via branch mismatch: cancel={cancel_branch} invite={inv_branch} call_id={call_id}")
-                resp = create_response(message, 481, "Call/Transaction Does Not Exist", received_addr=addr)
-                await send_response(transport, proto, addr, resp)
-                return
+        if ctx and ctx.message and not cancel_matches_invite(message, ctx.message):
+            logger.warning(f"CANCEL does not match INVITE transaction: call_id={call_id}")
+            resp = create_response(message, 481, "Call/Transaction Does Not Exist", received_addr=addr)
+            await send_response(transport, proto, addr, resp)
+            return
         stats = await invite_server_state.get_stats(call_id)
         if stats and stats.get("acked"):
             resp = create_response(message, 200, received_addr=addr)
