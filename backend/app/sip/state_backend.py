@@ -297,30 +297,42 @@ class LocalSipStateBackend:
             self._device_auth_failures.pop(key, None)
 
     async def check_register_renewal(self, gb_id: str, call_id: str) -> bool:
-        # P2-fix [2026-07-17]: 加锁保护 _register_call_ids 读取，与 record_register_call_id 写入互斥
-        key = str(gb_id or "")
-        cid = str(call_id or "")
+        # The local backend must honor the same TTL semantics as Redis GET/EX.
+        key = str(gb_id or "").strip()
+        cid = str(call_id or "").strip()
         if not key or not cid:
             return False
+        now = time.time()
         async with self._register_call_ids_lock:
             existing = self._register_call_ids.get(key)
-        return existing == cid
+            expires_at = self._register_call_ids_ts.get(key, 0.0)
+            if existing is None:
+                return False
+            if now >= expires_at:
+                self._register_call_ids.pop(key, None)
+                self._register_call_ids_ts.pop(key, None)
+                return False
+            return existing == cid
 
     async def record_register_call_id(self, gb_id: str, call_id: str, ttl: int = 3660) -> None:
-        # P2-fix [2026-07-17]: 加锁保护 _register_call_ids 与 _register_call_ids_ts 双字典原子操作
-        key = str(gb_id or "")
-        cid = str(call_id or "")
+        # Keep the value and its expiry timestamp atomic with readers.
+        key = str(gb_id or "").strip()
+        cid = str(call_id or "").strip()
         if not key or not cid:
             return
+        try:
+            effective_ttl = int(ttl) if ttl and int(ttl) > 0 else 3660
+        except (TypeError, ValueError):
+            effective_ttl = 3660
         async with self._register_call_ids_lock:
+            expires_at = time.time() + effective_ttl
             self._register_call_ids[key] = cid
-            self._register_call_ids_ts[key] = time.time()
+            self._register_call_ids_ts[key] = expires_at
             if len(self._register_call_ids) > 10000:
-                now = time.time()
-                expired_keys = [k for k, ts in self._register_call_ids_ts.items() if now - ts > ttl * 2]
-                for k in expired_keys:
-                    self._register_call_ids.pop(k, None)
-                    self._register_call_ids_ts.pop(k, None)
+                expired_keys = [k for k, expiry in self._register_call_ids_ts.items() if expiry <= time.time()]
+                for expired_key in expired_keys:
+                    self._register_call_ids.pop(expired_key, None)
+                    self._register_call_ids_ts.pop(expired_key, None)
 
 
 _backend_instance: SipStateBackend | None = None
