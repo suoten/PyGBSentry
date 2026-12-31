@@ -405,3 +405,6 @@ class TestDialogRouteHelpers:
             'sip:cam.example:5070;transport=tcp'
         )
         assert _sip_name_addr_uri('sip:cam.example:5060;expires=60') == 'sip:cam.example:5060'
+        assert _sip_name_addr_uri('sip:cam.example:5060;transport=tcp') == (
+            'sip:cam.example:5060;transport=tcp'
+        )
