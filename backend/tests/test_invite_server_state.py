@@ -228,6 +228,7 @@ async def test_udp_non_2xx_timer_h_expiry_does_not_send_bye(monkeypatch):
 async def test_timer_h_bye_uses_dialog_target_tags_route_and_new_via():
     state = InviteServerState()
     invite = _invite("z9hG4bK-dialog-bye")
+    invite.headers["Call-ID"] = "timer-h-route-call"
     invite.headers["Contact"] = "<sip:caller@192.0.2.10:5070;transport=udp>"
     invite.headers["Record-Route"] = "<sip:proxy-a@192.0.2.10:5060;lr>, <sip:proxy-b@192.0.2.20:5060;lr>"
     response = SipMessage()
@@ -342,6 +343,7 @@ async def test_invite_server_sender_without_callback_reports_failure():
 async def test_timer_h_bye_uses_invite_cseq_when_dialog_manager_has_no_dialog():
     state = InviteServerState()
     invite = _invite("z9hG4bK-cseq-fallback")
+    invite.headers["Call-ID"] = "timer-h-cseq-fallback-call"
     invite.headers["CSeq"] = "42 INVITE"
     invite.headers["Contact"] = "<sip:caller@192.0.2.10:5070>"
     response = SipMessage()
