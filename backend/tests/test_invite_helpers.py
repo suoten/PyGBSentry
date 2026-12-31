@@ -377,3 +377,31 @@ class TestByeResponseMatching:
         request = self._message("fork-call", "12 BYE", "local-a", "remote-a")
         response = self._message("fork-call", "12 BYE", "local-b", "remote-a")
         assert not _bye_response_matches(request, response)
+
+
+class TestDialogRouteHelpers:
+    def test_uac_route_set_reverses_record_route_order(self):
+        from app.sip.invite import _uac_route_set
+
+        record_route = '<sip:edge-a.example;lr>, <sip:edge-b.example;lr>'
+        assert _uac_route_set(record_route) == [
+            '<sip:edge-b.example;lr>',
+            '<sip:edge-a.example;lr>',
+        ]
+
+    def test_uac_route_set_does_not_split_commas_inside_display_names(self):
+        from app.sip.invite import _uac_route_set
+
+        record_route = '"Proxy, East" <sip:east.example;lr>, <sip:west.example;lr>'
+        assert _uac_route_set(record_route) == [
+            '<sip:west.example;lr>',
+            '"Proxy, East" <sip:east.example;lr>',
+        ]
+
+    def test_sip_name_addr_uri_extracts_contact_uri(self):
+        from app.sip.invite import _sip_name_addr_uri
+
+        assert _sip_name_addr_uri('"Camera" <sip:cam.example:5070;transport=tcp>') == (
+            'sip:cam.example:5070;transport=tcp'
+        )
+        assert _sip_name_addr_uri('sip:cam.example:5060;expires=60') == 'sip:cam.example:5060'
