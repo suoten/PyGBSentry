@@ -595,11 +595,18 @@ jobs:
           MEDIA_SERVER_RTC_PORT: 18000
         run: |
           set -euo pipefail
-          uvicorn app.main:app --host 0.0.0.0 --port 8000 > /tmp/pygbsentry-uvicorn.log 2>&1 &
+          # Stream backend logs into the Actions step while retaining a copy for failure diagnostics.
+          uvicorn app.main:app --host 0.0.0.0 --port 8000 > >(tee /tmp/pygbsentry-uvicorn.log) 2>&1 &
           server_pid=$!
           cleanup() {
+            status=$?
             kill "$server_pid" 2>/dev/null || true
             wait "$server_pid" 2>/dev/null || true
+            if [ "$status" -ne 0 ]; then
+              echo "Backend startup/smoke test failed; last 120 backend log lines:"
+              tail -n 120 /tmp/pygbsentry-uvicorn.log || true
+            fi
+            exit "$status"
           }
           trap cleanup EXIT
 
@@ -625,7 +632,8 @@ jobs:
           fi
 
           cd ..
-          python -u scripts/smoke_test.py --host 127.0.0.1 --port 8000 --timeout 5
+          # Bound the complete smoke suite as well as each individual HTTP request.
+          timeout --signal=TERM --kill-after=5s 120s python -u scripts/smoke_test.py --host 127.0.0.1 --port 8000 --timeout 5
 
   docker:
     needs: [lint, test, migration, frontend-test]
