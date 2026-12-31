@@ -3163,7 +3163,7 @@ class SipInvite:
         # client transaction manager sends/retransmits but deliberately does
         # not await a final response.
         response_event = asyncio.Event()
-        response_result = {"status_code": 0, "contact": ""}
+        response_result = {"status_code": 0, "contact": "", "session_expires": ""}
         cseq_token = f"{cseq} INVITE"
 
         async def _refresh_response_handler(msg, response_addr, response_proto, response_transport):
@@ -3176,6 +3176,7 @@ class SipInvite:
                 return False
             response_result["status_code"] = status
             response_result["contact"] = msg.get_header("Contact") or msg.get_header("m") or ""
+            response_result["session_expires"] = msg.get_header("Session-Expires") or ""
             response_event.set()
             return True
 
@@ -3206,6 +3207,26 @@ class SipInvite:
                     logger.warning(
                         f"send_session_refresh_reinvite: dialog disappeared while updating target "
                         f"call_id={call_id} to_tag={to_tag}"
+                    )
+                    return False
+
+            negotiated_header = response_result["session_expires"]
+            if negotiated_header:
+                try:
+                    negotiated_expires, negotiated_refresher = parse_session_expires(
+                        negotiated_header
+                    )
+                    if negotiated_expires > 0:
+                        updates = {"session_expires": negotiated_expires}
+                        if negotiated_refresher:
+                            updates["session_refresher"] = negotiated_refresher
+                        await dialog_manager.update_session_data(
+                            call_id, from_tag, updates, to_tag
+                        )
+                except Exception as negotiation_err:
+                    logger.warning(
+                        f"send_session_refresh_reinvite: invalid Session-Expires response "
+                        f"call_id={call_id}: {negotiation_err}"
                     )
                     return False
 
