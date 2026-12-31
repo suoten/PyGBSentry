@@ -21,6 +21,7 @@ class SipStateBackend(Protocol):
     async def cleanup_auth_failures(self) -> int: ...
     async def check_register_renewal(self, gb_id: str, call_id: str) -> bool: ...
     async def record_register_call_id(self, gb_id: str, call_id: str, ttl: int = 3660) -> None: ...
+    async def clear_register_call_id(self, gb_id: str) -> None: ...
 
 
 class LocalSipStateBackend:
@@ -313,6 +314,14 @@ class LocalSipStateBackend:
                 self._register_call_ids_ts.pop(key, None)
                 return False
             return existing == cid
+
+    async def clear_register_call_id(self, gb_id: str) -> None:
+        key = str(gb_id or "").strip()
+        if not key:
+            return
+        async with self._register_call_ids_lock:
+            self._register_call_ids.pop(key, None)
+            self._register_call_ids_ts.pop(key, None)
 
     async def record_register_call_id(self, gb_id: str, call_id: str, ttl: int = 3660) -> None:
         # Keep the value and its expiry timestamp atomic with readers.
