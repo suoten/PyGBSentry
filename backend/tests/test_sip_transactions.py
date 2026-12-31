@@ -1,0 +1,38 @@
+import pytest
+
+from app.sip.message import SipMessage
+from app.sip.transactions import SipServerTransactionManager
+
+
+@pytest.mark.asyncio
+async def test_retransmission_is_absorbed_while_register_transaction_is_trying():
+    manager = SipServerTransactionManager()
+    request = SipMessage()
+    request.method = "REGISTER"
+    request.uri = "sip:34020000002000000001@3402000000"
+    request.headers["Via"] = "SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-register-1"
+    request.headers["Call-ID"] = "register-call-1"
+    request.headers["CSeq"] = "1 REGISTER"
+
+    tx, is_new = await manager.get_or_create(request)
+    assert is_new is True
+    assert tx.state == "Trying"
+    assert tx.last_response is None
+
+    class Transport:
+        def __init__(self):
+            self.sent = []
+
+        def sendto(self, data, addr):
+            self.sent.append((data, addr))
+
+    transport = Transport()
+    handled = await manager.handle_retransmission(
+        tx, ("192.0.2.10", 5060), "UDP", transport
+    )
+
+    assert handled is True
+    assert transport.sent == []
+    existing, is_new_again = await manager.get_or_create(request)
+    assert is_new_again is False
+    assert existing is tx
