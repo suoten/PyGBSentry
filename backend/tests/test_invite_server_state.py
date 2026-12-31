@@ -194,3 +194,31 @@ async def test_2xx_timer_h_expiry_keeps_dialog_cleanup_behavior(monkeypatch):
 
     assert bye_calls == [key]
     assert key not in state._items
+
+
+@pytest.mark.asyncio
+async def test_udp_non_2xx_timer_h_expiry_does_not_send_bye(monkeypatch):
+    from types import SimpleNamespace
+    import app.sip.invite_server_state as invite_state_module
+
+    state = InviteServerState()
+    invite = _invite("z9hG4bK-udp-487-timeout")
+    await state.put(invite.call_id, invite, ("192.0.2.1", 5060), "UDP", None)
+    key = state.key_for_message(invite)
+    state._items[key].final_response = SimpleNamespace(status_code=487)
+    bye_calls = []
+
+    async def no_sleep(_seconds):
+        return None
+
+    async def record_bye(call_id):
+        bye_calls.append(call_id)
+
+    monkeypatch.setattr(invite_state_module.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(invite_state_module, "_T1X64", 0)
+    monkeypatch.setattr(state, "_send_bye_on_timeout", record_bye)
+
+    await state._retransmit_loop(key)
+
+    assert bye_calls == []
+    assert key not in state._items
