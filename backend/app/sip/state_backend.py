@@ -238,8 +238,15 @@ class LocalSipStateBackend:
                 self._device_auth_locked[key] = now + self._device_auth_lock_duration
 
             if len(self._device_auth_failures) > self._device_auth_max_size:
+                # Never evict an active lock: doing so would turn capacity pressure
+                # into an authentication bypass. If every candidate is locked, the
+                # tracker may temporarily exceed its soft limit.
                 candidates = sorted(
-                    ((device_id, stamps[0] if stamps else now) for device_id, stamps in self._device_auth_failures.items() if device_id != key),
+                    (
+                        (device_id, stamps[0] if stamps else now)
+                        for device_id, stamps in self._device_auth_failures.items()
+                        if device_id != key and self._device_auth_locked.get(device_id, 0) <= now
+                    ),
                     key=lambda item: item[1],
                 )
                 excess = len(self._device_auth_failures) - self._device_auth_max_size
