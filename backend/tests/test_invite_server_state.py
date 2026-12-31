@@ -254,7 +254,7 @@ async def test_timer_h_bye_uses_dialog_target_tags_route_and_new_via():
     assert bye.get_header("CSeq") == "1 BYE"
     assert "branch=z9hG4bK" in bye.get_header("Via")
     assert bye.get_header("Via") != invite.get_header("Via")
-    assert bye.get_header("Route") == "<sip:proxy-b.example;lr>, <sip:proxy-a.example;lr>"
+    assert bye.get_header("Route") == "<sip:proxy-a.example;lr>, <sip:proxy-b.example;lr>"
 
 
 @pytest.mark.asyncio
