@@ -404,9 +404,7 @@ def on_invite_response(
                 async def _setup_session_dialog(_cid: str, _ft: str, _tt: str, _exp: int, _ref: str) -> None:
                     """Confirm this fork before attaching its independent Session Timer."""
                     try:
-                        dialog = await _dm.confirm_dialog(
-                            _cid, _ft, _tt, route_set=route_set
-                        )
+                        dialog = await _dm.confirm_dialog(_cid, _ft, _tt, route_set=route_set)
                         if dialog is None:
                             logger.warning(f"on_invite_response: failed to confirm dialog call_id={_cid} to_tag={_tt}")
                             return
