@@ -82,7 +82,7 @@ def _attach_trace_header(req: SipMessage) -> str:
 
 def _sip_header_tag(value: str) -> str:
     """Extract a SIP header tag parameter without depending on parameter order."""
-    match = re.search(r"(?:^|;)\\s*tag\\s*=\\s*([^;>\\s]+)", str(value or ""), re.IGNORECASE)
+    match = re.search(r"(?:^|;)\s*tag\s*=\s*([^;>\s]+)", str(value or ""), re.IGNORECASE)
     return match.group(1).strip() if match else ""
 
 
@@ -102,8 +102,6 @@ def _bye_response_matches(request: SipMessage, response: SipMessage) -> bool:
         if _sip_header_tag(request.get_header(header) or "") != _sip_header_tag(response.get_header(header) or ""):
             return False
     return True
-
-
 
 
 from app.core.config import settings, sip_host_for_contact, sip_via_host, sip_from_to_host
