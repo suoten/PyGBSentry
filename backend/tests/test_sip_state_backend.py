@@ -284,3 +284,55 @@ class TestRedisAuthFailureLuaIntegration:
             if keys:
                 await client.delete(*keys)
             await client.aclose()
+
+
+class TestRedisDeviceAuthLockout:
+    @pytest.mark.asyncio
+    async def test_device_lockout_is_shared_atomic_and_clearable(self, monkeypatch):
+        import os
+        import uuid
+
+        redis_asyncio = pytest.importorskip("redis.asyncio")
+        from app.sip.state_backend_redis import RedisSipStateBackend
+
+        client = redis_asyncio.Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"), decode_responses=True)
+        try:
+            await client.ping()
+        except Exception:
+            await client.aclose()
+            pytest.skip("Redis service is unavailable")
+
+        prefix = f"pygbsentry:test:device-auth-lock:{uuid.uuid4().hex}"
+        backends = [RedisSipStateBackend(), RedisSipStateBackend()]
+        for backend in backends:
+            backend._device_auth_failure_prefix = f"{prefix}:failure:"
+            backend._device_auth_lock_prefix = f"{prefix}:lock:"
+            backend._device_auth_index_key = f"{prefix}:index"
+            backend._device_auth_window = 300
+            backend._device_auth_max_attempts = 3
+            backend._device_auth_lock_duration = 30
+            backend._device_auth_max_size = 10
+            backend._device_auth_index_ttl = 600
+            monkeypatch.setattr(backend, "_get_client", lambda: client)
+
+        first, second = backends
+        gb_id = "34020000002000000099"
+        try:
+            await first.record_device_auth_failure(gb_id)
+            await first.record_device_auth_failure(gb_id)
+            assert await second.is_device_auth_locked(gb_id) is False
+
+            await first.record_device_auth_failure(gb_id)
+            assert await second.is_device_auth_locked(gb_id) is True
+
+            await second.clear_device_auth_failures(gb_id)
+            assert await first.is_device_auth_locked(gb_id) is False
+
+            await asyncio.gather(*(first.record_device_auth_failure(gb_id) for _ in range(3)))
+            assert await second.is_device_auth_locked(gb_id) is True
+            assert await client.exists(f"{first._device_auth_failure_prefix}{gb_id}") == 0
+        finally:
+            keys = [key async for key in client.scan_iter(match=f"{prefix}:*")]
+            if keys:
+                await client.delete(*keys)
+            await client.aclose()
