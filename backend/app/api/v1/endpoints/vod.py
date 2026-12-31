@@ -871,10 +871,9 @@ async def play_mp4_vod_channel(
 ):
     """启动 ZLM loadMP4File 点播并返回带一次性 playToken 的播放地址。"""
     from app.core.media_nodes_db import (
-        _to_runtime,
         filter_mp4_storage_nodes,
         get_active_media_node_id,
-        select_best_db_node,
+        select_mp4_storage_node,
     )
     from app.core.play_token import issue_play_token
     from app.models.mp4_vod import Mp4VodChannel
@@ -913,14 +912,11 @@ async def play_mp4_vod_channel(
 
             eligible_ids = [str(item.id) for item in eligible_nodes]
             active_id = await get_active_media_node_id(node_db)
-            active_node = next(
-                (item for item in eligible_nodes if str(item.id) == str(active_id)),
-                None,
+            node = await select_mp4_storage_node(
+                node_db,
+                candidate_node_ids=eligible_ids,
+                preferred_node_id=active_id,
             )
-            if active_node is not None:
-                node = _to_runtime(active_node)
-            else:
-                node = await select_best_db_node(node_db, candidate_node_ids=eligible_ids)
             if node is None:
                 raise HTTPException(
                     status_code=503,
