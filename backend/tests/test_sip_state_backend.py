@@ -342,8 +342,17 @@ class TestRedisDeviceAuthLockout:
             await client.set(f"{first._device_auth_lock_prefix}{stale_id}", "1", ex=60)
             await client.zadd(f"{first._device_auth_failure_prefix}{stale_id}", {"old": 0})
             await first.cleanup_auth_failures()
-            assert await client.exists(f"{first._device_auth_lock_prefix}{stale_id}") == 0
+            assert await client.exists(f"{first._device_auth_lock_prefix}{stale_id}") == 1
             assert await client.exists(f"{first._device_auth_failure_prefix}{stale_id}") == 0
+            refreshed_score = await client.zscore(first._device_auth_index_key, stale_id)
+            assert refreshed_score is not None
+            assert refreshed_score > time.time()
+
+            # Once the independent lock TTL has expired, cleanup may remove the
+            # stale index entry without touching any active lock.
+            await client.delete(f"{first._device_auth_lock_prefix}{stale_id}")
+            await first.cleanup_auth_failures()
+            assert await client.zscore(first._device_auth_index_key, stale_id) is None
         finally:
             keys = [key async for key in client.scan_iter(match=f"{prefix}:*")]
             if keys:
