@@ -609,7 +609,7 @@ jobs:
               echo "Backend process exited before becoming ready"
               exit 1
             fi
-            if curl --fail --silent http://127.0.0.1:8000/api/v1/health/ >/dev/null; then
+            if curl --fail --silent http://127.0.0.1:8000/api/v1/health/liveness >/dev/null; then
               ready=1
               break
             fi
