@@ -688,6 +688,34 @@ async def _record_auth_failure(gb_id: str) -> None:
         logger.warning(f"Failed to record device auth failure for {gb_id}: {e}")
 
 
+async def _record_register_ip_auth_failure(real_ip: str, session, message) -> None:
+    """Apply the shared REGISTER source-IP failure counter and blacklist policy."""
+    try:
+        backend = get_sip_state_backend()
+        fail_count = await backend.record_auth_failure(real_ip)
+    except Exception as auth_err:
+        # Fail safe: a broken counter backend must not silently bypass IP protection.
+        logger.warning(f"Auth failure count backend error for IP {real_ip}, assuming high count for safety: {auth_err}")
+        fail_count = 999
+
+    if fail_count >= 5:
+        _log_with_trace("warning", f"IP {real_ip} auth failed {fail_count} times in 5 minutes, auto-blacklisting.", message)
+        from app.models.ip_blacklist import IpBlacklist
+
+        exist_bl = await session.scalar(select(IpBlacklist).where(IpBlacklist.ip == real_ip))
+        if not exist_bl:
+            session.add(IpBlacklist(ip=real_ip, reason="Auto-blocked: 5+ auth failures within 5 minutes"))
+            await session.commit()
+            from app.sip.server import sip_server
+
+            if hasattr(sip_server, "reload_ip_blacklist"):
+                _bg_create_task(sip_server.reload_ip_blacklist())
+        try:
+            await get_sip_state_backend().clear_auth_failure(real_ip)
+        except Exception as e:
+            logger.warning(f"Failed to clear auth failure count: {e}")
+
+
 async def _check_device_auth_locked(gb_id: str) -> bool:
     """Check the configured state backend for an active device digest lock."""
     if not gb_id:
@@ -1520,11 +1548,12 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
         # Digest Auth Validation：找到一个密码能匹配 response 即通过
         valid_replay, replay_reason = await _validate_digest_replay(auth_params, gb_id)
         if not valid_replay:
-            # Invalid/stale/replayed Digest proofs are authentication failures too.
-            # Count them for known identities so nonce abuse cannot bypass device lockout.
+            # Invalid/stale/replayed Digest proofs count against both known-device
+            # lockout and source-IP protection; neither layer may be bypassed.
             await _record_known_device_auth_failure(gb_id, bool(asset or platform))
             _log_with_trace("warning", f"Auth rejected for {gb_id}: {replay_reason}", message)
             await _send_register_401(message, transport, proto, addr, stale=(replay_reason == "stale nonce"))
+            await _record_register_ip_auth_failure(real_ip, session, message)
             return
 
         # SECURITY: 限制密码尝试次数，防止暴力遍历候选密码
@@ -1745,34 +1774,18 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
                 if asset or platform:
                     await _record_auth_failure(gb_id)
 
-                try:
-                    backend = get_sip_state_backend()
-                    fail_count = await backend.record_auth_failure(real_ip)
-                except Exception as auth_err:
-                    # 鉴权失败计数后端异常时使用高值触发拉黑保护（fail-safe）
-                    logger.warning(f"Auth failure count backend error for IP {real_ip}, assuming high count for safety: {auth_err}")
-                    fail_count = 999
-
-                if fail_count >= 5:
-                    _log_with_trace("warning", f"IP {real_ip} auth failed {fail_count} times in 5 minutes, auto-blacklisting.", message)
-                    from app.models.ip_blacklist import IpBlacklist
-
-                    exist_bl = await session.scalar(select(IpBlacklist).where(IpBlacklist.ip == real_ip))
-                    if not exist_bl:
-                        session.add(IpBlacklist(ip=real_ip, reason="Auto-blocked: 5+ auth failures within 5 minutes"))  # 国际化
-                        await session.commit()
-                        from app.sip.server import sip_server
-
-                        if hasattr(sip_server, "reload_ip_blacklist"):
-                            _bg_create_task(sip_server.reload_ip_blacklist())
-                    try:
-                        await get_sip_state_backend().clear_auth_failure(real_ip)
-                    except Exception as e:
-                        logger.warning(f"Failed to clear auth failure count: {e}")
+                await _record_register_ip_auth_failure(real_ip, session, message)
 
                 return
 
         if asset or platform:
+            # Recheck immediately before accepting REGISTER. A concurrent failure
+            # may have locked this device after the initial pre-Digest check.
+            if await _check_device_auth_locked(gb_id):
+                _log_with_trace("warning", f"REGISTER rejected for {gb_id}: device digest auth became locked during authentication.", message)
+                resp = create_response(message, 403, "Forbidden - Device Auth Locked", received_addr=addr)
+                await send_response(transport, proto, addr, resp)
+                return
             await _clear_auth_failures(gb_id)
 
         now = datetime.datetime.now(datetime.timezone.utc)
