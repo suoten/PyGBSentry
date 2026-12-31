@@ -322,6 +322,10 @@ class DialogManager:
                         session_data={k: v for k, v in dialog.session_data.items() if k != "_session_timer_task"},
                     )
                     self._dialogs[confirmed_key] = dialog
+            # Keep the early key as the fork anchor, while also indexing
+            # the first confirmed dialog by its complete SIP dialog ID.
+            # Later 2xx responses can then create independent To-tag branches.
+            self._dialogs[confirmed_key] = dialog
             async with dialog._lock:
                 if dialog.is_terminated():
                     return None
@@ -348,7 +352,11 @@ class DialogManager:
         """Find by call id."""
         # P2 竞态条件 — 读取方法添加锁保护
         async with self._global_lock:
-            return [d for d in self._dialogs.values() if d.call_id == call_id and not d.is_terminated()]
+            unique: dict[int, Dialog] = {}
+            for dialog in self._dialogs.values():
+                if dialog.call_id == call_id and not dialog.is_terminated():
+                    unique[id(dialog)] = dialog
+            return list(unique.values())
 
     async def terminate_dialog(self, call_id: str, from_tag: str, to_tag: str = "") -> Dialog | None:
         """Terminate dialog."""
