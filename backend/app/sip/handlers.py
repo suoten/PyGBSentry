@@ -805,6 +805,48 @@ def _sanitize_trace_id(value: str) -> str:
     return re.sub(r"[\x00-\x1f\x7f]+", "_", value or "").strip()[:128]
 
 
+def _format_auth_failure_diag(
+    auth_params: dict,
+    *,
+    sip_domain: str,
+    sip_realm: str,
+    sip_id: str,
+    auth_relaxed: object,
+    default_password: str,
+    challenge_realm: str,
+    algorithm: str,
+    entity_body_len: int,
+    expected_match: bool,
+    expected_match_server_realm: bool,
+) -> str:
+    """Format useful REGISTER failure diagnostics without logging credentials or digests."""
+    def safe(value: object) -> str:
+        return re.sub(r"[\x00-\x1f\x7f]+", "_", str(value or ""))[:128]
+
+    return (
+        f"auth.username={safe(auth_params.get('username'))!r}, "
+        f"auth.realm={safe(auth_params.get('realm'))!r}, "
+        f"auth.uri={safe(auth_params.get('uri'))!r}, "
+        f"auth.algorithm={safe(auth_params.get('algorithm'))!r}, "
+        f"auth.qop={safe(auth_params.get('qop'))!r}, "
+        f"auth.nc={safe(auth_params.get('nc'))!r}, "
+        f"auth.cnonce_present={bool(auth_params.get('cnonce'))!r}, "
+        f"auth.nonce_present={bool(auth_params.get('nonce'))!r}, "
+        f"auth.response_present={bool(auth_params.get('response'))!r}, "
+        f"server.SIP_DOMAIN={safe(sip_domain)!r}, "
+        f"server.SIP_REALM={safe(sip_realm)!r}, "
+        f"server.SIP_ID={safe(sip_id)!r}, "
+        f"server.SIP_AUTH_RELAXED={safe(auth_relaxed)!r}, "
+        f"server.SIP_DEFAULT_PASSWORD_configured={bool(default_password)!r}, "
+        f"server.SIP_DEFAULT_PASSWORD_len={len(default_password or '')}, "
+        f"server.realm_used_in_challenge={safe(challenge_realm)!r}, "
+        f"server.algorithm_selected={safe(algorithm)!r}, "
+        f"server.entity_body_len={max(0, int(entity_body_len))}, "
+        f"server.expected_resp_match_default_pwd={bool(expected_match)!r}, "
+        f"server.expected_resp_match_default_pwd_using_server_realm={bool(expected_match_server_realm)!r}"
+    )
+
+
 def _sip_trace_id(message: SipMessage | None) -> str:
     if message is None:
         return ""
@@ -1683,29 +1725,18 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
                         )
                 except Exception as _calc_err:
                     _expected_resp_with_default = f"<calc_error: {_calc_err}>"
-                _auth_params_diag = (
-                    f"auth.username={auth_params.get('username')!r}, "
-                    f"auth.realm={auth_params.get('realm')!r}, "
-                    f"auth.uri={auth_params.get('uri')!r}, "
-                    f"auth.algorithm={auth_params.get('algorithm')!r}, "
-                    f"auth.qop={auth_params.get('qop')!r}, "
-                    f"auth.nc={auth_params.get('nc')!r}, "
-                    f"auth.cnonce={auth_params.get('cnonce')!r}, "
-                    f"auth.nonce={auth_params.get('nonce')!r}, "
-                    f"auth.response={auth_params.get('response')!r}, "
-                    f"server.SIP_DOMAIN={settings.SIP_DOMAIN!r}, "
-                    f"server.SIP_REALM={settings.SIP_REALM!r}, "
-                    f"server.SIP_ID={settings.SIP_ID!r}, "
-                    f"server.SIP_AUTH_RELAXED={getattr(settings, 'SIP_AUTH_RELAXED', 'N/A')!r}, "
-                    f"server.SIP_DEFAULT_PASSWORD={_mask_sensitive_value(settings.SIP_DEFAULT_PASSWORD)[:8]}..., "
-                    f"server.SIP_DEFAULT_PASSWORD_len={len(settings.SIP_DEFAULT_PASSWORD or '')}, "
-                    f"server.realm_used_in_challenge={_server_realm!r}, "
-                    f"server.algorithm_selected={auth_algorithm!r}, "
-                    f"server.entity_body_len={len(message.body or '')}, "
-                    f"server.expected_resp_with_default_pwd={_expected_resp_with_default!r}, "
-                    f"server.expected_resp_match_default_pwd={_expected_match!r}, "
-                    f"server.expected_resp_with_default_pwd_using_server_realm={_expected_resp_with_default_server_realm!r}, "
-                    f"server.expected_resp_match_default_pwd_using_server_realm={_expected_match_server_realm!r}"
+                _auth_params_diag = _format_auth_failure_diag(
+                    auth_params,
+                    sip_domain=settings.SIP_DOMAIN,
+                    sip_realm=settings.SIP_REALM,
+                    sip_id=settings.SIP_ID,
+                    auth_relaxed=getattr(settings, "SIP_AUTH_RELAXED", "N/A"),
+                    default_password=settings.SIP_DEFAULT_PASSWORD,
+                    challenge_realm=_server_realm,
+                    algorithm=auth_algorithm,
+                    entity_body_len=len(message.body or ""),
+                    expected_match=_expected_match,
+                    expected_match_server_realm=_expected_match_server_realm,
                 )
                 _log_with_trace(
                     "warning",
