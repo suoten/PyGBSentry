@@ -1831,32 +1831,22 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
                     # Compare the Call-ID and extend its TTL atomically. A
                     # concurrent deregistration must not be undone by a stale
                     # renewal request that passed a separate GET/check earlier.
-                    is_renewal = await backend.refresh_register_call_id(
-                        gb_id, register_call_id, ttl=expires_int + 60
-                    )
+                    is_renewal = await backend.refresh_register_call_id(gb_id, register_call_id, ttl=expires_int + 60)
                 elif hasattr(backend, "check_register_renewal"):
                     # Compatibility path for third-party state backends.
                     is_renewal = await backend.check_register_renewal(gb_id, register_call_id)
                     if is_renewal and hasattr(backend, "record_register_call_id"):
-                        await backend.record_register_call_id(
-                            gb_id, register_call_id, ttl=expires_int + 60
-                        )
+                        await backend.record_register_call_id(gb_id, register_call_id, ttl=expires_int + 60)
                 if is_renewal:
                     if platform and platform.enable:
                         try:
                             async with AsyncSessionLocal() as renew_session:
-                                pf = (
-                                    (await renew_session.execute(select(ParentPlatform).where(ParentPlatform.id == platform.id)))
-                                    .scalars()
-                                    .first()
-                                )
+                                pf = (await renew_session.execute(select(ParentPlatform).where(ParentPlatform.id == platform.id))).scalars().first()
                                 if pf and expires_int > 0:
                                     pf.last_keepalive = now
                                     await renew_session.commit()
                         except Exception as renew_err:
-                            logger.warning(
-                                f"Renewal expires update failed: {renew_err}"
-                            )  # 续注册时keepalive/IP更新失败仅debug日志，提升为warning
+                            logger.warning(f"Renewal expires update failed: {renew_err}")  # 续注册时keepalive/IP更新失败仅debug日志，提升为warning
                         resp = create_response(message, 200, received_addr=addr)
                         resp.headers["Date"] = _sip_date_gmt(now)
                         resp.headers["Expires"] = str(expires_int)
