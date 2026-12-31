@@ -150,10 +150,29 @@ local key = KEYS[1]
 local index_key = KEYS[2]
 local cutoff = tonumber(ARGV[1])
 local ip = ARGV[2]
+local prefix = ARGV[3]
+local max_size = math.max(1, tonumber(ARGV[4]) or 5000)
+local key_ttl = tonumber(ARGV[5])
 local removed = redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
-if redis.call('ZCARD', key) == 0 then
+local latest = redis.call('ZREVRANGE', key, 0, 0, 'WITHSCORES')
+if #latest == 0 then
     redis.call('DEL', key)
     redis.call('ZREM', index_key, ip)
+else
+    -- Backfill the index for keys created before the bounded index was deployed.
+    redis.call('ZADD', index_key, latest[2], ip)
+    redis.call('EXPIRE', index_key, key_ttl)
+    local tracked = redis.call('ZCARD', index_key)
+    if tracked > max_size then
+        local candidates = redis.call('ZRANGE', index_key, 0, tracked - 1)
+        for _, old_ip in ipairs(candidates) do
+            if old_ip ~= ip and tracked > max_size then
+                redis.call('DEL', prefix .. old_ip)
+                redis.call('ZREM', index_key, old_ip)
+                tracked = tracked - 1
+            end
+        end
+    end
 end
 return removed
 """
@@ -465,6 +484,9 @@ class RedisSipStateBackend:
                         self._auth_failure_index_key,
                         str(cutoff),
                         ip_key,
+                        self._auth_failure_prefix,
+                        str(self._auth_failure_max_size),
+                        str(self._auth_failure_ttl * 2),
                     )
                     cleaned += int(removed or 0)
                 except Exception as e:
