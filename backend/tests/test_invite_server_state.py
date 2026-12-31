@@ -363,3 +363,32 @@ async def test_timer_h_bye_uses_invite_cseq_when_dialog_manager_has_no_dialog():
 
     assert len(sent) == 1
     assert sent[0].get_header("CSeq") == "43 BYE"
+
+
+@pytest.mark.asyncio
+async def test_timer_h_claim_wins_race_against_late_ack():
+    from types import SimpleNamespace
+
+    state = InviteServerState()
+    invite = _invite("z9hG4bK-timer-h-claim")
+    await state.put(invite.call_id, invite, ("192.0.2.1", 5060), "UDP", None)
+    key = state.key_for_message(invite)
+    state._items[key].final_response = SimpleNamespace(status_code=200)
+
+    assert await state._claim_timer_h_expiry(key) == 200
+    assert state._items[key].timer_h_expired is True
+    assert await state.mark_acked(key) is False
+
+
+@pytest.mark.asyncio
+async def test_ack_wins_before_timer_h_claim():
+    from types import SimpleNamespace
+
+    state = InviteServerState()
+    invite = _invite("z9hG4bK-ack-before-timer-h")
+    await state.put(invite.call_id, invite, ("192.0.2.1", 5060), "UDP", None)
+    key = state.key_for_message(invite)
+    state._items[key].final_response = SimpleNamespace(status_code=200)
+
+    assert await state.mark_acked(key) is True
+    assert await state._claim_timer_h_expiry(key) is None
