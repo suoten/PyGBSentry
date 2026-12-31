@@ -561,13 +561,14 @@ class InviteServerState:
         except asyncio.CancelledError:
             logger.debug(f"invite_server_state retransmit cancelled for call_id={call_id}")
 
-    async def _do_send(self, transport: Any, proto: str, addr: tuple, msg: Any) -> None:
-        """调用 _sender 发送消息（兼容 sync/async sender）。"""
+    async def _do_send(self, transport: Any, proto: str, addr: tuple, msg: Any) -> bool:
+        """调用 _sender 发送消息；显式 False 表示底层发送失败。"""
         if self._sender is None:
-            return
+            return False
         result = self._sender(transport, proto, addr, msg)
         if asyncio.iscoroutine(result):
-            await result
+            result = await result
+        return result is not False
 
     async def _send_bye_on_timeout(self, call_id: str) -> None:
         """Send an in-dialog BYE after a 2xx ACK timeout."""
@@ -681,8 +682,11 @@ class InviteServerState:
             return
 
         try:
-            await self._do_send(transport, proto, dest_addr, bye)
-            logger.info(f"invite_server_state: sent BYE for call_id={call_id} (Timer H timeout)")
+            sent = await self._do_send(transport, proto, dest_addr, bye)
+            if sent:
+                logger.info(f"invite_server_state: sent BYE for call_id={call_id} (Timer H timeout)")
+            else:
+                logger.warning(f"invite_server_state: BYE send failed for call_id={call_id} (Timer H timeout)")
         except Exception as e:
             logger.warning(f"invite_server_state: failed to send BYE for call_id={call_id}: {e}")
 
