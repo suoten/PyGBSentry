@@ -2901,6 +2901,7 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
     call_id = message.call_id
     from app.sip.invite_server_state import invite_server_state
 
+    invite_state_key = invite_server_state.key_for_message(message)
     await invite_server_state.put(call_id, message, addr, proto, transport)
     trying = create_response(message, 100, "Trying", received_addr=addr)
     await send_response(transport, proto, addr, trying)
@@ -2917,7 +2918,7 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
             # 补充 Via/Contact 等传输层头域
             _resp_422.headers["Via"] = message.get_header("Via") or ""
             await send_response(transport, proto, addr, _resp_422)
-            await invite_server_state.pop(call_id)
+            await invite_server_state.pop(invite_state_key)
             logger.info(
                 f"[INVITE] Rejected with 422 (Session-Expires {_se_expires} < Min-SE {_settings.SIP_SESSION_MIN_SE_SECONDS}) call_id={call_id}"
             )
@@ -2953,7 +2954,7 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
     if not sdp_body:
         resp = create_response(message, 488, "Not Acceptable Here - Missing SDP")
         await send_response(transport, proto, addr, resp)
-        await invite_server_state.pop(call_id)
+        await invite_server_state.pop(invite_state_key)
         return
 
     from app.sip.sdp import parse_sdp, pick_media, is_tcp_profile, opposite_setup, build_sdp
@@ -2975,12 +2976,12 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
     if not recv_ip or recv_port <= 0:
         resp = create_response(message, 400)
         await send_response(transport, proto, addr, resp)
-        await invite_server_state.pop(call_id)
+        await invite_server_state.pop(invite_state_key)
         return
-    if await invite_server_state.is_cancelled(call_id):
+    if await invite_server_state.is_cancelled(invite_state_key):
         resp = create_response(message, 487, "Request Terminated", received_addr=addr)
         await send_response(transport, proto, addr, resp)
-        await invite_server_state.pop(call_id)
+        await invite_server_state.pop(invite_state_key)
         return
 
     async with AsyncSessionLocal() as session:
@@ -3010,7 +3011,7 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
                 _unknown_invite_log_count = 0
             resp = create_response(message, 403)
             await send_response(transport, proto, addr, resp)
-            await invite_server_state.pop(call_id)
+            await invite_server_state.pop(invite_state_key)
             return
 
         # 查找目标通道 (先按 virtual_gb_id 找，找不到再按真实 gb_id)
@@ -3035,7 +3036,7 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
                 if not mapped_resource:
                     resp = create_response(message, 404, "Resource Not Found", received_addr=addr)
                     await send_response(transport, proto, addr, resp)
-                    await invite_server_state.pop(call_id)
+                    await invite_server_state.pop(invite_state_key)
                     return
                 real_gb_id = mapped_resource.gb_id
                 resource_id = mapping.resource_id
@@ -3049,7 +3050,7 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
             logger.warning(f"INVITE target not found: {target_id}")
             resp = create_response(message, 404)
             await send_response(transport, proto, addr, resp)
-            await invite_server_state.pop(call_id)
+            await invite_server_state.pop(invite_state_key)
             return
 
         # 级联防雪崩与路由环路检测 (Cascade Loop Detection & Anti-Avalanche)
@@ -3059,7 +3060,7 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
             logger.error(f"[Anti-Avalanche] Loop detected: Cascade INVITE target is our own SIP ID {settings.SIP_ID}")
             resp = create_response(message, 482, "Loop Detected")
             await send_response(transport, proto, addr, resp)
-            await invite_server_state.pop(call_id)
+            await invite_server_state.pop(invite_state_key)
             return
 
         # Check if the target resource belongs to another platform (meaning we learned it via cascade)
@@ -3075,10 +3076,10 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
                         logger.error(f"[Anti-Avalanche] Cascade relay blocked: {requester_id} -> {target_id} (learned from another cascade)")
                         resp = create_response(message, 403, "Cascade Relay Forbidden")
                         await send_response(transport, proto, addr, resp)
-                        await invite_server_state.pop(call_id)
+                        await invite_server_state.pop(invite_state_key)
                         return
 
-        if not await invite_server_state.is_cancelled(call_id):
+        if not await invite_server_state.is_cancelled(invite_state_key):
             ringing = create_response(message, 180, "Ringing", received_addr=addr)
             await send_response(transport, proto, addr, ringing)
 
@@ -3108,13 +3109,13 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
             if not pc:
                 resp = create_response(message, 404)
                 await send_response(transport, proto, addr, resp)
-                await invite_server_state.pop(call_id)
+                await invite_server_state.pop(invite_state_key)
                 return
             src = (await session.execute(select(AccessSource).where(AccessSource.gb_resource_id == pc.gb_resource_id))).scalars().first()
             if not src or src.protocol != "RTMP":
                 resp = create_response(message, 404)
                 await send_response(transport, proto, addr, resp)
-                await invite_server_state.pop(call_id)
+                await invite_server_state.pop(invite_state_key)
                 return
             stream_to_send = str(getattr(pc, "stream_name", None) or "") or str(src.stream_name or src.name or src.id)
             extra = src.extra if isinstance(getattr(src, "extra", None), dict) else {}
@@ -3123,7 +3124,7 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
             if not is_running:
                 resp = create_response(message, 480)
                 await send_response(transport, proto, addr, resp)
-                await invite_server_state.pop(call_id)
+                await invite_server_state.pop(invite_state_key)
                 return
         else:
             stmt_session = select(StreamSession).where(StreamSession.resource_id == resource_id)
@@ -3182,7 +3183,7 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
                         await session.commit()
 
                         await send_response(transport, proto, addr, resp)
-                        await invite_server_state.start_2xx_retransmit(call_id, resp)
+                        await invite_server_state.start_2xx_retransmit(invite_state_key, resp)
                         return
 
                 except Exception as e:
@@ -3193,7 +3194,7 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
                         logger.warning("[Cascade] Bypass invite_ok=False, replying 503 to upstream instead of fallback")
                         resp = create_response(message, 503)
                         await send_response(transport, proto, addr, resp)
-                        await invite_server_state.pop(call_id)
+                        await invite_server_state.pop(invite_state_key)
                         return
 
             if not local_stream:
@@ -3211,23 +3212,23 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
                     logger.error(f"Cascade INVITE to device timed out after {cascade_timeout}s for {real_gb_id}")
                     resp = create_response(message, 504, "Gateway Timeout")
                     await send_response(transport, proto, addr, resp)
-                    await invite_server_state.pop(call_id)
+                    await invite_server_state.pop(invite_state_key)
                     return
                 except Exception as e:
                     logger.error(f"Failed to pull stream from device: {e}")
                     resp = create_response(message, 500)
                     await send_response(transport, proto, addr, resp)
-                    await invite_server_state.pop(call_id)
+                    await invite_server_state.pop(invite_state_key)
                     return
 
         node = await select_best_db_node(session)
         if not node:
             resp = create_response(message, 500)
             await send_response(transport, proto, addr, resp)
-            await invite_server_state.pop(call_id)
+            await invite_server_state.pop(invite_state_key)
             return
         _cascade_app = getattr(local_stream, "app", "live") if local_stream else "live"
-        if await invite_server_state.is_cancelled(call_id):
+        if await invite_server_state.is_cancelled(invite_state_key):
             resp = create_response(message, 487, "Request Terminated", received_addr=addr)
             await send_response(transport, proto, addr, resp)
             if not local_stream and asset:
@@ -3250,7 +3251,7 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
                         await finalize_stream_session(session, ss, reason="invite_cancelled_before_sendRtp")
                 except Exception as cleanup_err:
                     logger.warning(f"Failed to cleanup after CANCEL (pre-startSendRtp): {cleanup_err}")
-            await invite_server_state.pop(call_id)
+            await invite_server_state.pop(invite_state_key)
             return
         if not local_stream and asset:
             stream_ready = False
@@ -3344,9 +3345,9 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
                         await finalize_stream_session(session, ss, reason="cascade_startSendRtp_failed")
                 except Exception as cleanup_err:
                     logger.warning(f"Failed to cleanup device stream after startSendRtp failure: {cleanup_err}")
-            await invite_server_state.pop(call_id)
+            await invite_server_state.pop(invite_state_key)
             return
-        if await invite_server_state.is_cancelled(call_id):
+        if await invite_server_state.is_cancelled(invite_state_key):
             resp = create_response(message, 487, "Request Terminated", received_addr=addr)
             await send_response(transport, proto, addr, resp)
             try:
@@ -3361,7 +3362,7 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
                         )  # P0-02: ORM 对象，decrypted_secret 解密
             except Exception as stop_err:
                 logger.warning(f"Failed to stop RTP pusher after CANCEL (post-startSendRtp): {stop_err}")
-            await invite_server_state.pop(call_id)
+            await invite_server_state.pop(invite_state_key)
             return
 
         # 组装响应 200 OK
@@ -3454,18 +3455,18 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
 
         # R-02 ctx_check为None时也改发487，防止对已丢失上下文的INVITE发送200OK
         async with invite_server_state._lock:
-            ctx_check = invite_server_state._items.get(call_id)
+            ctx_check = invite_server_state._items.get(invite_state_key)
             if ctx_check is None or ctx_check.cancelled:
                 # CANCEL在异步操作期间到达或上下文已丢失，改发487而非200 OK
                 resp = create_response(message, 487, "Request Terminated", received_addr=addr)
 
         await send_response(transport, proto, addr, resp)
         if int(getattr(resp, "status_code", 0) or 0) == 200:
-            await invite_server_state.start_2xx_retransmit(call_id, resp)
+            await invite_server_state.start_2xx_retransmit(invite_state_key, resp)
         elif int(getattr(resp, "status_code", 0) or 0) == 487:
-            await invite_server_state.start_2xx_retransmit(call_id, resp)
+            await invite_server_state.start_2xx_retransmit(invite_state_key, resp)
         else:
-            await invite_server_state.pop(call_id)
+            await invite_server_state.pop(invite_state_key)
 
 
 async def handle_response(message: SipMessage, addr: tuple, proto: str, transport):
