@@ -33,19 +33,27 @@ SMOKE_ENDPOINTS = [
 
 
 def wait_for_server(base_url: str, timeout: int) -> bool:
-    """Wait for the server to become reachable."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    """Wait for the server to become reachable within a monotonic deadline."""
+    deadline = time.monotonic() + max(0, timeout)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+
         try:
             # Liveness must remain independent from optional dependencies such as ZLMediaKit.
+            # Never let one stalled probe outlive the remaining startup budget.
             req = Request(f"{base_url}/api/v1/health/liveness", method="GET")
-            with urlopen(req, timeout=3) as resp:
+            with urlopen(req, timeout=min(3.0, remaining)) as resp:
                 if resp.status == 200:
                     return True
         except (URLError, ConnectionError, OSError):
             pass
-        time.sleep(1)
-    return False
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(1.0, remaining))
 
 
 def test_endpoint(base_url: str, method: str, path: str, expected_status: int, description: str, request_timeout: int) -> bool:
@@ -73,7 +81,7 @@ def test_endpoint(base_url: str, method: str, path: str, expected_status: int, d
             return False
     except HTTPError as e:
         if e.code == 503 and path in ("/api/v1/health/", "/api/v1/health/readiness"):
-            print(f"  [PASS] {method} {path} → 503 ({description}, service reachable but degraded)")
+            print(f"  [PASS] {method} {path} → 503 ({description}, service reachable but degraded, {time.monotonic() - started:.2f}s)", flush=True)
             return True
         if e.code in (401, 403) and expected_status == 200:
             print(f"  [PASS] {method} {path} → {e.code} ({description}, auth required, {time.monotonic() - started:.2f}s)", flush=True)
@@ -81,7 +89,7 @@ def test_endpoint(base_url: str, method: str, path: str, expected_status: int, d
         if e.code == expected_status:
             print(f"  [PASS] {method} {path} → {e.code} ({description}, {time.monotonic() - started:.2f}s)", flush=True)
             return True
-        print(f"  [FAIL] {method} {path} → {e.code}, expected {expected_status} ({description})")
+        print(f"  [FAIL] {method} {path} → {e.code}, expected {expected_status} ({description}, {time.monotonic() - started:.2f}s)", flush=True)
         return False
     except URLError as e:
         print(f"  [FAIL] {method} {path} → Connection error: {e} ({description}, {time.monotonic() - started:.2f}s)", flush=True)
