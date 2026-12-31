@@ -357,6 +357,25 @@ def filter_mp4_storage_nodes(nodes: list[Any], storage_group: str | None) -> lis
     return []
 
 
+async def select_mp4_storage_node(
+    db: AsyncSession,
+    candidate_node_ids: list[str],
+    preferred_node_id: str | None = None,
+) -> RuntimeMediaNode | None:
+    """Prefer the configured active node when healthy, then fail over within the storage group."""
+    allowed_ids = {str(node_id) for node_id in candidate_node_ids if str(node_id)}
+    if not allowed_ids:
+        return None
+
+    preferred_id = str(preferred_node_id or "")
+    if preferred_id and preferred_id in allowed_ids:
+        preferred = await select_best_db_node(db, candidate_node_ids=[preferred_id])
+        if preferred is not None:
+            return preferred
+
+    return await select_best_db_node(db, candidate_node_ids=sorted(allowed_ids))
+
+
 async def get_all_media_from_nodes(nodes: list[RuntimeMediaNode]) -> list[dict[str, Any]]:
     """聚合指定节点列表的 getMediaList，返回带 node_id 的列表。"""
     out: list[dict[str, Any]] = []
