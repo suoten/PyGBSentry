@@ -3991,7 +3991,6 @@ async def handle_ack(message: SipMessage, addr: tuple, proto: str, transport):
             # W-01 confirm_transaction 未被调用 — 收到ACK后需将事务状态从 Accepted 推进到 Confirmed
             try:
                 from app.sip.transactions import server_tx_manager
-                from app.sip.server import sip_server
 
                 # A 2xx ACK has its own Via branch. Confirm the original
                 # INVITE server transaction using the saved INVITE request.
