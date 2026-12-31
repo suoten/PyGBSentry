@@ -4345,6 +4345,7 @@ def init_handlers():
         if request.status_code is not None:
             logger.warning("invite_server_state refused to send a SIP response through its request sender")
             return False
+        _bg_create_task(plugin_manager.emit(HOOK_ON_SIP_SEND, request, addr, proto))
         return await send_sip_bytes(proto, transport, addr, request.to_bytes())
 
     invite_server_state.set_sender(_send_invite_server_request)
