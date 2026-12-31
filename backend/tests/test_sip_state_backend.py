@@ -434,3 +434,38 @@ class TestRedisDeviceAuthLockout:
             if keys:
                 await client.delete(*keys)
             await client.aclose()
+
+
+class TestRedisSourceIpFailureFailClosed:
+    @pytest.mark.asyncio
+    async def test_record_auth_failure_raises_when_redis_is_unavailable(self, monkeypatch):
+        from app.sip.state_backend_redis import RedisSipStateBackend
+
+        backend = RedisSipStateBackend()
+        monkeypatch.setattr(backend, "_get_client", lambda: None)
+
+        with pytest.raises(RuntimeError, match="Redis is unavailable"):
+            await backend.record_auth_failure("192.0.2.20")
+
+    @pytest.mark.asyncio
+    async def test_record_auth_failure_raises_when_redis_eval_fails(self, monkeypatch):
+        from app.sip.state_backend_redis import RedisSipStateBackend
+
+        class BrokenRedis:
+            async def eval(self, *args):
+                raise ConnectionError("redis disconnected")
+
+        backend = RedisSipStateBackend()
+        monkeypatch.setattr(backend, "_get_client", lambda: BrokenRedis())
+
+        with pytest.raises(RuntimeError, match="tracking is unavailable"):
+            await backend.record_auth_failure("192.0.2.21")
+
+    @pytest.mark.asyncio
+    async def test_record_auth_failure_keeps_empty_ip_as_noop(self, monkeypatch):
+        from app.sip.state_backend_redis import RedisSipStateBackend
+
+        backend = RedisSipStateBackend()
+        monkeypatch.setattr(backend, "_get_client", lambda: None)
+
+        assert await backend.record_auth_failure("") == 0
