@@ -394,6 +394,23 @@ class InviteServerState:
                 ctx.retransmit_task = None
         return len(contexts)
 
+    async def claim_final_response(self, call_id: str, response: Any) -> bool:
+        """Atomically reserve the sole final response against concurrent CANCEL."""
+        if not call_id or response is None:
+            return False
+        status = int(getattr(response, "status_code", 0) or 0)
+        async with self._lock:
+            key = self._resolve_key_locked(call_id)
+            ctx = self._items.get(key) if key is not None else None
+            if ctx is None or ctx.final_response is not None:
+                return False
+            if ctx.cancelled and 200 <= status < 300:
+                return False
+            if not ctx.cancelled and status == 487:
+                return False
+            ctx.final_response = response
+            return True
+
     async def is_cancelled(self, call_id: str) -> bool:
         """检查事务是否已被 CANCEL。"""
         async with self._lock:
