@@ -209,7 +209,8 @@ jobs:
           APP_ENV: test
         run: |
           # P2-26: 集成测试允许失败（continue-on-error），结果仅作参考
-          pytest tests/integration/ -v --tb=short || echo "::warning::Integration tests failed (non-blocking)"
+          # Coverage is enforced by the main unit-test job; this isolated suite has a smaller denominator.
+          pytest tests/integration/ -v --tb=short --no-cov || echo "::warning::Integration tests failed (non-blocking)"
 
       - name: Upload integration test results
         uses: actions/upload-artifact@v4
@@ -444,6 +445,7 @@ jobs:
       - name: Start backend server
         env:
           DATABASE_TYPE: postgresql
+          DATABASE_NAME: test_db
           POSTGRES_SERVER: localhost
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: test
@@ -464,8 +466,7 @@ jobs:
           sleep 10
 
       - name: Run smoke test
-        # FIX [2026-09-22]: 咨询性 —— 与 Test 同属 PG 环境依赖链（同因失败），待夹具/环境修复后恢复阻断
-        continue-on-error: true
+        # The E2E service database is explicitly aligned with DATABASE_NAME above.
         run: |
           cd ..
           python scripts/smoke_test.py --host localhost --port 8000 --timeout 30
