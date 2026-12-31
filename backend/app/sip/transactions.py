@@ -81,6 +81,7 @@ def tx_key_from_response(msg: SipMessage) -> str:
     seq, method = _extract_cseq_parts(cseq)
     return f"{call_id}|{seq}|{method}|{sent_by}|{branch}"
 
+
 @dataclass
 class SipServerTransaction:
     key: str
