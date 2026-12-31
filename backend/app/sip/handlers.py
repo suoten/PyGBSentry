@@ -151,14 +151,14 @@ async def check_and_record_seen_request(dedup_key: str, method: str) -> bool:
     INVITE 和 REGISTER 请求不参与去重（RFC 3261 §17.2.1/§17.2.2 要求事务层处理重传）。
     所有字典操作在 _seen_requests_lock 保护下完成，消除竞态条件。
     """
-    if not dedup_key:
+    if not dedup_key or method in ("INVITE", "REGISTER"):
+        # INVITE and REGISTER retransmissions must reach the SIP transaction
+        # layer. Do not retain keys that are deliberately exempt from dedupe:
+        # changing CSeq values would otherwise grow this cache without benefit.
         return False
     now = time.time()
     async with _seen_requests_lock:
-        # FIX: [2026-07-16] 将 REGISTER 加入豁免列表。
-        # 原问题：UDP 丢包时设备重传 REGISTER（相同 Call-ID+CSeq），去重逻辑直接丢弃，
-        # 导致 401/200 OK 无法重发，设备 Timer B 超时后放弃注册。
-        if dedup_key in _SEEN_REQUESTS and method not in ("INVITE", "REGISTER"):
+        if dedup_key in _SEEN_REQUESTS:
             seen_time = _SEEN_REQUESTS[dedup_key]
             if now - seen_time < _SEEN_REQUESTS_TTL:
                 return True
