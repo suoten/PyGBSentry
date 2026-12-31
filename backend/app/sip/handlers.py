@@ -4341,7 +4341,13 @@ def init_handlers():
 
     start_storm_handler()
     invite_server_state.start()
-    invite_server_state.set_sender(lambda transport, proto, addr, msg: send_response(transport, proto, addr, msg))
+    async def _send_invite_server_request(transport, proto, addr, request):
+        if request.status_code is not None:
+            logger.warning("invite_server_state refused to send a SIP response through its request sender")
+            return False
+        return await send_sip_bytes(proto, transport, addr, request.to_bytes())
+
+    invite_server_state.set_sender(_send_invite_server_request)
     # 启动时从DB恢复活跃SSRC，防止进程重启后SSRC冲突
     from app.sip.ssrc_manager import ssrc_manager
 
