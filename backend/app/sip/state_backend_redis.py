@@ -83,12 +83,96 @@ return 1
 # cleanup_auth_failures: prune expired entries and delete an empty key atomically.
 # This must be one Lua operation so a concurrent record_auth_failure cannot be
 # lost between ZCARD and DEL on another application instance.
+_LUA_RECORD_AUTH_FAILURE = """
+local failure_key = KEYS[1]
+local index_key = KEYS[2]
+local now = tonumber(ARGV[1])
+local cutoff = tonumber(ARGV[2])
+local key_ttl = tonumber(ARGV[3])
+local max_size = math.max(1, tonumber(ARGV[4]) or 5000)
+local member = ARGV[5]
+local ip = ARGV[6]
+local prefix = ARGV[7]
+
+-- Remove IPs whose sliding failure window has expired.
+local stale_ips = redis.call('ZRANGEBYSCORE', index_key, '-inf', cutoff)
+for _, stale_ip in ipairs(stale_ips) do
+    redis.call('DEL', prefix .. stale_ip)
+end
+redis.call('ZREMRANGEBYSCORE', index_key, '-inf', cutoff)
+
+redis.call('ZADD', failure_key, now, member)
+redis.call('ZREMRANGEBYSCORE', failure_key, '-inf', cutoff)
+redis.call('EXPIRE', failure_key, key_ttl)
+redis.call('ZADD', index_key, now, ip)
+redis.call('EXPIRE', index_key, key_ttl)
+
+-- Bound the number of tracked source IPs, matching LocalSipStateBackend.
+local tracked = redis.call('ZCARD', index_key)
+if tracked > max_size then
+    local candidates = redis.call('ZRANGE', index_key, 0, tracked - 1)
+    for _, old_ip in ipairs(candidates) do
+        if old_ip ~= ip and tracked > max_size then
+            redis.call('DEL', prefix .. old_ip)
+            redis.call('ZREM', index_key, old_ip)
+            tracked = tracked - 1
+        end
+    end
+end
+return redis.call('ZCARD', failure_key)
+"""
+
+_LUA_CLEAR_AUTH_FAILURE = """
+redis.call('DEL', KEYS[1])
+redis.call('ZREM', KEYS[2], ARGV[1])
+return 1
+"""
+
+_LUA_CLEANUP_AUTH_FAILURE_INDEX = """
+local index_key = KEYS[1]
+local prefix = ARGV[1]
+local cutoff = tonumber(ARGV[2])
+local stale_ips = redis.call('ZRANGEBYSCORE', index_key, '-inf', cutoff)
+local removed_records = 0
+for _, ip in ipairs(stale_ips) do
+    removed_records = removed_records + redis.call('ZCARD', prefix .. ip)
+    redis.call('DEL', prefix .. ip)
+end
+redis.call('ZREMRANGEBYSCORE', index_key, '-inf', cutoff)
+if redis.call('ZCARD', index_key) == 0 then
+    redis.call('DEL', index_key)
+end
+return removed_records
+"""
+
 _LUA_CLEANUP_AUTH_FAILURE_KEY = """
 local key = KEYS[1]
+local index_key = KEYS[2]
 local cutoff = tonumber(ARGV[1])
+local ip = ARGV[2]
+local prefix = ARGV[3]
+local max_size = math.max(1, tonumber(ARGV[4]) or 5000)
+local key_ttl = tonumber(ARGV[5])
 local removed = redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
-if redis.call('ZCARD', key) == 0 then
+local latest = redis.call('ZREVRANGE', key, 0, 0, 'WITHSCORES')
+if #latest == 0 then
     redis.call('DEL', key)
+    redis.call('ZREM', index_key, ip)
+else
+    -- Backfill the index for keys created before the bounded index was deployed.
+    redis.call('ZADD', index_key, latest[2], ip)
+    redis.call('EXPIRE', index_key, key_ttl)
+    local tracked = redis.call('ZCARD', index_key)
+    if tracked > max_size then
+        local candidates = redis.call('ZRANGE', index_key, 0, tracked - 1)
+        for _, old_ip in ipairs(candidates) do
+            if old_ip ~= ip and tracked > max_size then
+                redis.call('DEL', prefix .. old_ip)
+                redis.call('ZREM', index_key, old_ip)
+                tracked = tracked - 1
+            end
+        end
+    end
 end
 return removed
 """
@@ -110,6 +194,10 @@ class RedisSipStateBackend:
         except Exception:
             self._nonce_nc_ttl = 300
         self._auth_failure_ttl = 300
+        try:
+            self._auth_failure_max_size = max(1, int(settings.SIP_AUTH_FAILURE_MAX_SIZE))
+        except Exception:
+            self._auth_failure_max_size = 5000
         self._ssrc_wait_ttl = 60
         self._ssrc_notify_ttl = 10
         self._register_call_id_ttl = 3660
@@ -121,6 +209,7 @@ class RedisSipStateBackend:
         self._invite_rate_prefix = f"{self._prefix}:invite_rate:"
         self._nonce_nc_prefix = f"{self._prefix}:nonce_nc:"
         self._auth_failure_prefix = f"{self._prefix}:auth_failure:"
+        self._auth_failure_index_key = f"{self._prefix}:auth_failure_index"
         self._register_call_id_prefix = f"{self._prefix}:register_call_id:"
 
     def _get_client(self):
@@ -318,14 +407,22 @@ class RedisSipStateBackend:
         now = time.time()
         member = f"{now}:{uuid.uuid4().hex[:8]}"
         try:
-            pipe = client.pipeline()
-            pipe.zadd(key, {member: now})
-            pipe.zremrangebyscore(key, 0, now - self._auth_failure_ttl)
-            pipe.zcard(key)
-            pipe.expire(key, self._auth_failure_ttl * 2)
-            results = await pipe.execute()
-            # results[0] = zadd 返回新增数, [1] = zrem 返回删除数, [2] = zcard, [3] = expire
-            return int(results[2]) if len(results) > 2 else 0
+            return int(
+                await client.eval(
+                    _LUA_RECORD_AUTH_FAILURE,
+                    2,
+                    key,
+                    self._auth_failure_index_key,
+                    str(now),
+                    str(now - self._auth_failure_ttl),
+                    str(self._auth_failure_ttl * 2),
+                    str(self._auth_failure_max_size),
+                    member,
+                    key_ip,
+                    self._auth_failure_prefix,
+                )
+                or 0
+            )
         except Exception as e:
             logger.warning(f"RedisSipStateBackend.record_auth_failure error: {e}")
             return 0
@@ -339,7 +436,13 @@ class RedisSipStateBackend:
         if not client:
             return
         try:
-            await client.delete(f"{self._auth_failure_prefix}{key_ip}")
+            await client.eval(
+                _LUA_CLEAR_AUTH_FAILURE,
+                2,
+                f"{self._auth_failure_prefix}{key_ip}",
+                self._auth_failure_index_key,
+                key_ip,
+            )
         except Exception as e:
             logger.warning(f"RedisSipStateBackend.clear_auth_failure error: {e}")
 
@@ -359,14 +462,31 @@ class RedisSipStateBackend:
         cutoff = now - self._auth_failure_ttl
         cleaned = 0
         try:
+            # Prune the global IP index first so idle source addresses cannot
+            # accumulate even when their per-IP sorted-set keys have expired.
+            removed_from_index = await client.eval(
+                _LUA_CLEANUP_AUTH_FAILURE_INDEX,
+                1,
+                self._auth_failure_index_key,
+                self._auth_failure_prefix,
+                str(cutoff),
+            )
+            cleaned += int(removed_from_index or 0)
             async for key in client.scan_iter(match=f"{self._auth_failure_prefix}*", count=200):
                 try:
+                    key_text = key.decode() if isinstance(key, bytes) else str(key)
+                    ip_key = key_text[len(self._auth_failure_prefix) :]
                     # Atomic with record_auth_failure writes across all app instances.
                     removed = await client.eval(
                         _LUA_CLEANUP_AUTH_FAILURE_KEY,
-                        1,
+                        2,
                         key,
+                        self._auth_failure_index_key,
                         str(cutoff),
+                        ip_key,
+                        self._auth_failure_prefix,
+                        str(self._auth_failure_max_size),
+                        str(self._auth_failure_ttl * 2),
                     )
                     cleaned += int(removed or 0)
                 except Exception as e:

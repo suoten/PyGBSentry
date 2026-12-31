@@ -62,6 +62,7 @@ class TestRedisAuthFailureCleanup:
         from app.sip.state_backend_redis import (
             RedisSipStateBackend,
             _LUA_CLEANUP_AUTH_FAILURE_KEY,
+            _LUA_CLEANUP_AUTH_FAILURE_INDEX,
         )
 
         now = time.time()
@@ -77,23 +78,41 @@ class TestRedisAuthFailureCleanup:
                         (now - 500, "expired"),
                     ],
                 }
+                self.index = {
+                    "192.0.2.1": now - 10,
+                    "192.0.2.2": now - 500,
+                }
                 self.eval_calls = []
 
             async def scan_iter(self, match, count):
                 for key in list(self.data):
                     yield key
 
-            async def eval(self, script, numkeys, key, cutoff):
-                # Redis executes each Lua script without interleaving another command.
+            async def eval(self, script, numkeys, *args):
+                if script == _LUA_CLEANUP_AUTH_FAILURE_INDEX:
+                    assert numkeys == 1
+                    index_key, prefix, cutoff = args
+                    cutoff = float(cutoff)
+                    stale = [ip for ip, score in self.index.items() if score <= cutoff]
+                    removed = 0
+                    for ip in stale:
+                        removed += len(self.data.pop(f"{prefix}{ip}", []))
+                        self.index.pop(ip, None)
+                    self.eval_calls.append((script, index_key))
+                    return removed
                 assert script == _LUA_CLEANUP_AUTH_FAILURE_KEY
-                assert numkeys == 1
-                self.eval_calls.append((key, float(cutoff)))
-                expired = [item for item in self.data.get(key, []) if item[0] <= float(cutoff)]
-                remaining = [item for item in self.data.get(key, []) if item[0] > float(cutoff)]
+                assert numkeys == 2
+                key, index_key, cutoff, ip, prefix, max_size, key_ttl = args
+                cutoff = float(cutoff)
+                self.eval_calls.append((script, key))
+                expired = [item for item in self.data.get(key, []) if item[0] <= cutoff]
+                remaining = [item for item in self.data.get(key, []) if item[0] > cutoff]
                 if remaining:
                     self.data[key] = remaining
+                    self.index[ip] = max(item[0] for item in remaining)
                 else:
                     self.data.pop(key, None)
+                    self.index.pop(ip, None)
                 return len(expired)
 
         backend = RedisSipStateBackend()
@@ -107,6 +126,7 @@ class TestRedisAuthFailureCleanup:
         assert client.data == {
             "pygbsentry:sip:auth_failure:192.0.2.1": [(now - 10, "fresh")]
         }
+        assert client.index == {"192.0.2.1": now - 10}
 
     @pytest.mark.asyncio
     async def test_cleanup_returns_zero_when_redis_is_unavailable(self, monkeypatch):
@@ -116,3 +136,151 @@ class TestRedisAuthFailureCleanup:
         monkeypatch.setattr(backend, "_get_client", lambda: None)
 
         assert await backend.cleanup_auth_failures() == 0
+
+
+class TestRedisAuthFailureCapacity:
+    @pytest.mark.asyncio
+    async def test_record_auth_failure_enforces_global_ip_limit(self, monkeypatch):
+        from app.sip.state_backend_redis import (
+            RedisSipStateBackend,
+            _LUA_RECORD_AUTH_FAILURE,
+        )
+
+        class FakeRedis:
+            def __init__(self):
+                self.index = {}
+                self.failures = {}
+                self.record_calls = 0
+
+            async def eval(self, script, numkeys, *args):
+                assert script == _LUA_RECORD_AUTH_FAILURE
+                assert numkeys == 2
+                failure_key, index_key, now, cutoff, ttl, max_size, member, ip, prefix = args
+                now = float(now)
+                cutoff = float(cutoff)
+                max_size = int(max_size)
+                self.record_calls += 1
+                for stale_ip, last_seen in list(self.index.items()):
+                    if last_seen <= cutoff:
+                        self.index.pop(stale_ip, None)
+                        self.failures.pop(stale_ip, None)
+                self.failures.setdefault(ip, [])
+                self.failures[ip] = [score for score in self.failures[ip] if score > cutoff]
+                self.failures[ip].append(now)
+                self.index[ip] = now
+                while len(self.index) > max_size:
+                    oldest = sorted(self.index, key=lambda value: (self.index[value], value))
+                    evicted = next(value for value in oldest if value != ip)
+                    self.index.pop(evicted, None)
+                    self.failures.pop(evicted, None)
+                return len(self.failures[ip])
+
+        backend = RedisSipStateBackend()
+        backend._auth_failure_max_size = 2
+        client = FakeRedis()
+        monkeypatch.setattr(backend, "_get_client", lambda: client)
+        monkeypatch.setattr("app.sip.state_backend_redis.time.time", lambda: 1000.0)
+
+        assert await backend.record_auth_failure("192.0.2.1") == 1
+        assert await backend.record_auth_failure("192.0.2.2") == 1
+        assert await backend.record_auth_failure("192.0.2.3") == 1
+
+        assert client.record_calls == 3
+        assert set(client.index) == {"192.0.2.2", "192.0.2.3"}
+        assert set(client.failures) == {"192.0.2.2", "192.0.2.3"}
+
+    @pytest.mark.asyncio
+    async def test_clear_auth_failure_removes_ip_from_global_index(self, monkeypatch):
+        from app.sip.state_backend_redis import (
+            RedisSipStateBackend,
+            _LUA_CLEAR_AUTH_FAILURE,
+        )
+
+        class FakeRedis:
+            def __init__(self):
+                self.cleared = None
+
+            async def eval(self, script, numkeys, key, index_key, ip):
+                assert script == _LUA_CLEAR_AUTH_FAILURE
+                assert numkeys == 2
+                self.cleared = (key, index_key, ip)
+
+        backend = RedisSipStateBackend()
+        client = FakeRedis()
+        monkeypatch.setattr(backend, "_get_client", lambda: client)
+
+        await backend.clear_auth_failure("192.0.2.9")
+
+        assert client.cleared == (
+            "pygbsentry:sip:auth_failure:192.0.2.9",
+            "pygbsentry:sip:auth_failure_index",
+            "192.0.2.9",
+        )
+
+
+class TestRedisAuthFailureLuaIntegration:
+    @pytest.mark.asyncio
+    async def test_real_redis_lua_enforces_capacity_and_cleans_index(self, monkeypatch):
+        import os
+        import uuid
+
+        redis_asyncio = pytest.importorskip("redis.asyncio")
+        from app.sip.state_backend_redis import RedisSipStateBackend
+
+        client = redis_asyncio.Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"), decode_responses=True)
+        try:
+            await client.ping()
+        except Exception:
+            await client.aclose()
+            pytest.skip("Redis service is unavailable")
+
+        prefix = f"pygbsentry:test:sip-auth-capacity:{uuid.uuid4().hex}"
+        backend = RedisSipStateBackend()
+        backend._auth_failure_prefix = f"{prefix}:ip:"
+        backend._auth_failure_index_key = f"{prefix}:index"
+        backend._auth_failure_ttl = 300
+        backend._auth_failure_max_size = 2
+        monkeypatch.setattr(backend, "_get_client", lambda: client)
+        monkeypatch.setattr("app.sip.state_backend_redis.time.time", lambda: 1000.0)
+
+        try:
+            assert await backend.record_auth_failure("192.0.2.1") == 1
+            assert await backend.record_auth_failure("192.0.2.2") == 1
+            assert await backend.record_auth_failure("192.0.2.3") == 1
+
+            tracked = await client.zrange(backend._auth_failure_index_key, 0, -1)
+            assert set(tracked) == {"192.0.2.2", "192.0.2.3"}
+            assert await client.exists(f"{backend._auth_failure_prefix}192.0.2.1") == 0
+            assert await client.zcard(f"{backend._auth_failure_prefix}192.0.2.2") == 1
+            assert await client.zcard(f"{backend._auth_failure_prefix}192.0.2.3") == 1
+
+            await backend.clear_auth_failure("192.0.2.3")
+            assert await client.zrange(backend._auth_failure_index_key, 0, -1) == ["192.0.2.2"]
+
+            stale_ip = "192.0.2.99"
+            await client.zadd(backend._auth_failure_index_key, {stale_ip: 699.0})
+            await client.zadd(f"{backend._auth_failure_prefix}{stale_ip}", {"old": 699.0})
+            assert await backend.cleanup_auth_failures() == 1
+            assert await client.exists(f"{backend._auth_failure_prefix}{stale_ip}") == 0
+            assert await client.zrange(backend._auth_failure_index_key, 0, -1) == ["192.0.2.2"]
+
+            # A live key created before the global index existed is backfilled
+            # and included in the configured capacity during periodic cleanup.
+            legacy_ip = "192.0.2.88"
+            await client.zadd(f"{backend._auth_failure_prefix}{legacy_ip}", {"legacy": 900.0})
+            assert await backend.cleanup_auth_failures() == 0
+            assert set(await client.zrange(backend._auth_failure_index_key, 0, -1)) == {
+                "192.0.2.2",
+                legacy_ip,
+            }
+
+            concurrent_counts = await asyncio.gather(
+                *(backend.record_auth_failure("192.0.2.4") for _ in range(25))
+            )
+            assert sorted(concurrent_counts) == list(range(1, 26))
+            assert await client.zcard(f"{backend._auth_failure_prefix}192.0.2.4") == 25
+        finally:
+            keys = [key async for key in client.scan_iter(match=f"{prefix}:*")]
+            if keys:
+                await client.delete(*keys)
+            await client.aclose()
