@@ -1356,7 +1356,11 @@ class SipInvite:
             to_header = f"{to_header};tag={to_tag}"
 
         branch = f"z9hG4bK{secrets.token_hex(10)}"
-        cseq = int(getattr(stream_session, "cseq", 1) or 1) + 1
+        last_session_cseq = int(getattr(stream_session, "cseq", 1) or 1)
+        cseq = await dialog_manager.next_cseq(call_id, from_tag, to_tag, minimum=last_session_cseq)
+        if cseq is None:
+            # Compatibility for sessions whose in-memory Dialog has not been restored.
+            cseq = last_session_cseq + 1
 
         req = SipMessage()
         req.method = "BYE"
@@ -2936,8 +2940,13 @@ class SipInvite:
             logger.warning(f"send_session_refresh_reinvite: no transport for {addr[0]}:{addr[1]}/{proto}")
             return False
 
-        # FIX [2026-07-17 P1]: CSeq 单调递增（RFC 3261 §22.2）
-        cseq = _next_cseq()
+        # Allocate the next CSeq within this exact dialog; unrelated dialogs
+        # must not determine this in-dialog sequence.
+        cseq = await dialog_manager.next_cseq(call_id, from_tag, to_tag, minimum=int(getattr(dialog, "cseq", 1) or 1))
+        if cseq is None:
+            logger.warning(f"send_session_refresh_reinvite: dialog disappeared call_id={call_id} to_tag={to_tag}")
+            return False
+        dialog.cseq = cseq
         # FIX [memory-constraint]: branch/tag 使用 64 位密码学随机值
         branch = f"z9hG4bK{secrets.token_hex(8)}"
 
