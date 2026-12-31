@@ -62,6 +62,7 @@ class TestRedisAuthFailureCleanup:
         from app.sip.state_backend_redis import (
             RedisSipStateBackend,
             _LUA_CLEANUP_AUTH_FAILURE_KEY,
+            _LUA_CLEANUP_AUTH_FAILURE_INDEX,
         )
 
         now = time.time()
@@ -77,23 +78,40 @@ class TestRedisAuthFailureCleanup:
                         (now - 500, "expired"),
                     ],
                 }
+                self.index = {
+                    "192.0.2.1": now,
+                    "192.0.2.2": now - 500,
+                }
                 self.eval_calls = []
 
             async def scan_iter(self, match, count):
                 for key in list(self.data):
                     yield key
 
-            async def eval(self, script, numkeys, key, cutoff):
-                # Redis executes each Lua script without interleaving another command.
+            async def eval(self, script, numkeys, *args):
+                if script == _LUA_CLEANUP_AUTH_FAILURE_INDEX:
+                    assert numkeys == 1
+                    index_key, prefix, cutoff = args
+                    cutoff = float(cutoff)
+                    stale = [ip for ip, score in self.index.items() if score <= cutoff]
+                    removed = 0
+                    for ip in stale:
+                        removed += len(self.data.pop(f"{prefix}{ip}", []))
+                        self.index.pop(ip, None)
+                    self.eval_calls.append((script, index_key))
+                    return removed
                 assert script == _LUA_CLEANUP_AUTH_FAILURE_KEY
-                assert numkeys == 1
-                self.eval_calls.append((key, float(cutoff)))
-                expired = [item for item in self.data.get(key, []) if item[0] <= float(cutoff)]
-                remaining = [item for item in self.data.get(key, []) if item[0] > float(cutoff)]
+                assert numkeys == 2
+                key, index_key, cutoff, ip = args
+                cutoff = float(cutoff)
+                self.eval_calls.append((script, key))
+                expired = [item for item in self.data.get(key, []) if item[0] <= cutoff]
+                remaining = [item for item in self.data.get(key, []) if item[0] > cutoff]
                 if remaining:
                     self.data[key] = remaining
                 else:
                     self.data.pop(key, None)
+                    self.index.pop(ip, None)
                 return len(expired)
 
         backend = RedisSipStateBackend()
@@ -107,6 +125,7 @@ class TestRedisAuthFailureCleanup:
         assert client.data == {
             "pygbsentry:sip:auth_failure:192.0.2.1": [(now - 10, "fresh")]
         }
+        assert client.index == {"192.0.2.1": now}
 
     @pytest.mark.asyncio
     async def test_cleanup_returns_zero_when_redis_is_unavailable(self, monkeypatch):
