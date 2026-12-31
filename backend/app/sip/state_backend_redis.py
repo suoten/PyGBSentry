@@ -615,7 +615,7 @@ class RedisSipStateBackend:
             return 0
         client = self._get_client()
         if not client:
-            return 0
+            raise RuntimeError("Redis is unavailable while recording SIP device authentication failure")
         now = time.time()
         failure_key = f"{self._device_auth_failure_prefix}{key_id}"
         lock_key = f"{self._device_auth_lock_prefix}{key_id}"
@@ -644,7 +644,7 @@ class RedisSipStateBackend:
             )
         except Exception as e:
             logger.warning(f"RedisSipStateBackend.record_device_auth_failure error: {e}")
-            return 0
+            raise RuntimeError("Redis device authentication failure tracking is unavailable") from e
 
     async def is_device_auth_locked(self, gb_id: str) -> bool:
         key_id = str(gb_id or "").strip()
@@ -652,7 +652,7 @@ class RedisSipStateBackend:
             return False
         client = self._get_client()
         if not client:
-            return False
+            raise RuntimeError("Redis is unavailable while checking SIP device authentication lock")
         try:
             return bool(
                 await client.eval(
@@ -663,7 +663,7 @@ class RedisSipStateBackend:
             )
         except Exception as e:
             logger.warning(f"RedisSipStateBackend.is_device_auth_locked error: {e}")
-            return False
+            raise RuntimeError("Redis device authentication lock check is unavailable") from e
 
     async def clear_device_auth_failures(self, gb_id: str) -> None:
         key_id = str(gb_id or "").strip()
