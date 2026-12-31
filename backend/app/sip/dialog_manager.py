@@ -359,6 +359,7 @@ class DialogManager:
                 dialog.updated_at = time.time()
                 if cseq is not None:
                     dialog.cseq = cseq
+                    dialog.local_seq = max(int(dialog.local_seq or 0), int(cseq))
                 if remote_target:
                     dialog.remote_target = remote_target
                 if route_set is not None:
