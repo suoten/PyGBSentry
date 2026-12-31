@@ -3034,7 +3034,12 @@ class SipInvite:
         route_set = list(getattr(dialog, "route_set", []) or [])
         request_uri, route_header, next_hop_uri = _dialog_route_plan(remote_target, route_set)
         try:
-            target = _sip_uri_target(next_hop_uri)
+            target = _sip_uri_target(next_hop_uri) if next_hop_uri else None
+            if next_hop_uri and target is None:
+                logger.warning(
+                    f"send_session_refresh_reinvite: unsupported or invalid dialog next hop={next_hop_uri}"
+                )
+                return False
             if target:
                 host, port, proto = target
                 addr = (host, port)
