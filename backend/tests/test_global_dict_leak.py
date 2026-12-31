@@ -48,15 +48,24 @@ class TestSeenRequestsLock(unittest.IsolatedAsyncioTestCase):
         second = await check_and_record_seen_request("call1~1", "MESSAGE")
         self.assertTrue(second, "重复请求应返回 True")
 
-    async def test_invite_not_deduped(self):
-        """INVITE 重传不应被去重（RFC 3261 §17.2.1）。"""
-        from app.sip.handlers import check_and_record_seen_request
+    async def test_invite_not_deduped_or_cached(self):
+        """INVITE 重传不应被去重，也不应进入无用的去重缓存。"""
+        from app.sip.handlers import check_and_record_seen_request, _SEEN_REQUESTS
 
         first = await check_and_record_seen_request("call2~1", "INVITE")
-        self.assertFalse(first)
-        # INVITE 即使重复也不应被去重
         second = await check_and_record_seen_request("call2~1", "INVITE")
+        self.assertFalse(first)
         self.assertFalse(second, "INVITE 重传不应被去重")
+        self.assertNotIn("call2~1", _SEEN_REQUESTS)
+
+    async def test_register_not_deduped_or_cached(self):
+        """REGISTER 重传及变化的 CSeq 都不应污染去重缓存。"""
+        from app.sip.handlers import check_and_record_seen_request, _SEEN_REQUESTS
+
+        for cseq in range(100):
+            result = await check_and_record_seen_request(f"register-call~{cseq} REGISTER", "REGISTER")
+            self.assertFalse(result)
+        self.assertEqual(len(_SEEN_REQUESTS), 0)
 
     async def test_empty_key_not_recorded(self):
         """空 dedup_key 应返回 False 且不记录。"""
@@ -84,13 +93,13 @@ class TestSeenRequestsLock(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(_SEEN_REQUESTS), 1)
         self.assertIn(key, _SEEN_REQUESTS)
 
-    async def test_concurrent_distinct_keys_all_recorded(self):
-        """并发写入不同 key，所有 key 应被记录。"""
+    async def test_concurrent_distinct_message_keys_all_recorded(self):
+        """并发写入不同 key，所有 MESSAGE key 应被记录。"""
         from app.sip.handlers import check_and_record_seen_request, _SEEN_REQUESTS
 
         keys = [f"distinct~{i}" for i in range(50)]
         results = await asyncio.gather(
-            *[check_and_record_seen_request(k, "REGISTER") for k in keys]
+            *[check_and_record_seen_request(k, "MESSAGE") for k in keys]
         )
         self.assertTrue(all(r is False for r in results), "所有不同 key 首次应返回 False")
         self.assertEqual(len(_SEEN_REQUESTS), 50)
@@ -127,7 +136,7 @@ class TestSeenRequestsLock(unittest.IsolatedAsyncioTestCase):
             for i in range(10):
                 h._SEEN_REQUESTS[f"old~{i}"] = old_ts
             # 写入新条目，触发 size-based cleanup
-            await h.check_and_record_seen_request("new~1", "REGISTER")
+            await h.check_and_record_seen_request("new~1", "MESSAGE")
             # 过期条目应被清理
             remaining_old = [k for k in h._SEEN_REQUESTS if k.startswith("old~")]
             self.assertEqual(len(remaining_old), 0, "size-triggered cleanup 应清理过期条目")
