@@ -672,6 +672,12 @@ from app.sip.sip_trace import sip_trace_should_log as _sip_trace_should_log
 # 设备认证失败锁定机制（对齐 hard constraint：锁定期满自动解锁就地清零失败计数，
 # 禁止"下次失败即重锁"缺陷）
 # ---------------------------------------------------------------------------
+async def _record_known_device_auth_failure(gb_id: str, known_identity: bool) -> None:
+    """Count rejected Digest attempts only for identities backed by the database."""
+    if known_identity:
+        await _record_auth_failure(gb_id)
+
+
 async def _record_auth_failure(gb_id: str) -> None:
     """Record a known device digest failure in the configured shared SIP state backend."""
     if not gb_id:
@@ -1514,6 +1520,9 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
         # Digest Auth Validation：找到一个密码能匹配 response 即通过
         valid_replay, replay_reason = await _validate_digest_replay(auth_params, gb_id)
         if not valid_replay:
+            # Invalid/stale/replayed Digest proofs are authentication failures too.
+            # Count them for known identities so nonce abuse cannot bypass device lockout.
+            await _record_known_device_auth_failure(gb_id, bool(asset or platform))
             _log_with_trace("warning", f"Auth rejected for {gb_id}: {replay_reason}", message)
             await _send_register_401(message, transport, proto, addr, stale=(replay_reason == "stale nonce"))
             return
