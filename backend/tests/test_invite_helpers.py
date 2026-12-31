@@ -362,3 +362,18 @@ class TestByeResponseMatching:
         request = self._message("fork-call", "12 BYE", "local-a", "remote-a")
         response = self._message("fork-call", "12 INVITE", "local-a", "remote-a")
         assert not _bye_response_matches(request, response)
+
+
+    def test_rejects_response_with_different_call_id(self):
+        from app.sip.invite import _bye_response_matches
+
+        request = self._message("fork-call-a", "12 BYE", "local-a", "remote-a")
+        response = self._message("fork-call-b", "12 BYE", "local-a", "remote-a")
+        assert not _bye_response_matches(request, response)
+
+    def test_rejects_response_with_different_from_tag(self):
+        from app.sip.invite import _bye_response_matches
+
+        request = self._message("fork-call", "12 BYE", "local-a", "remote-a")
+        response = self._message("fork-call", "12 BYE", "local-b", "remote-a")
+        assert not _bye_response_matches(request, response)
