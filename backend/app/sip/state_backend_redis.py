@@ -285,16 +285,26 @@ class RedisSipStateBackend:
         except Exception:
             self._auth_failure_max_size = 5000
         try:
-            self._device_auth_window = max(1, int(settings.SIP_DIGEST_FAIL_WINDOW_SECONDS))
-            self._device_auth_max_attempts = max(1, int(settings.SIP_DIGEST_FAIL_MAX_ATTEMPTS))
-            self._device_auth_lock_duration = max(1, int(settings.SIP_DIGEST_FAIL_LOCK_DURATION))
-            self._device_auth_max_size = max(1, int(settings.SIP_DIGEST_FAIL_TRACKER_MAX_SIZE))
+            self._device_auth_window = max(
+                1, int(settings.SIP_DIGEST_FAIL_WINDOW_SECONDS)
+            )
+            self._device_auth_max_attempts = max(
+                1, int(settings.SIP_DIGEST_FAIL_MAX_ATTEMPTS)
+            )
+            self._device_auth_lock_duration = max(
+                1, int(settings.SIP_DIGEST_FAIL_LOCK_DURATION)
+            )
+            self._device_auth_max_size = max(
+                1, int(settings.SIP_DIGEST_FAIL_TRACKER_MAX_SIZE)
+            )
         except Exception:
             self._device_auth_window = 300
             self._device_auth_max_attempts = 10
             self._device_auth_lock_duration = 300
             self._device_auth_max_size = 50000
-        self._device_auth_index_ttl = max(self._device_auth_window * 2, self._device_auth_lock_duration * 2)
+        self._device_auth_index_ttl = max(
+            self._device_auth_window * 2, self._device_auth_lock_duration * 2
+        )
         self._ssrc_wait_ttl = 60
         self._ssrc_notify_ttl = 10
         self._register_call_id_ttl = 3660
@@ -644,7 +654,9 @@ class RedisSipStateBackend:
                 or 0
             )
         except Exception as e:
-            logger.warning(f"RedisSipStateBackend.record_device_auth_failure error: {e}")
+            logger.warning(
+                f"RedisSipStateBackend.record_device_auth_failure error: {e}"
+            )
             return 0
 
     async def is_device_auth_locked(self, gb_id: str) -> bool:
@@ -655,9 +667,17 @@ class RedisSipStateBackend:
         if not client:
             return False
         try:
-            return bool(await client.eval(_LUA_CHECK_DEVICE_AUTH_LOCK, 1, f"{self._device_auth_lock_prefix}{key_id}"))
+            return bool(
+                await client.eval(
+                    _LUA_CHECK_DEVICE_AUTH_LOCK,
+                    1,
+                    f"{self._device_auth_lock_prefix}{key_id}",
+                )
+            )
         except Exception as e:
-            logger.warning(f"RedisSipStateBackend.is_device_auth_locked error: {e}")
+            logger.warning(
+                f"RedisSipStateBackend.is_device_auth_locked error: {e}"
+            )
             return False
 
     async def clear_device_auth_failures(self, gb_id: str) -> None:
@@ -677,7 +697,9 @@ class RedisSipStateBackend:
                 key_id,
             )
         except Exception as e:
-            logger.warning(f"RedisSipStateBackend.clear_device_auth_failures error: {e}")
+            logger.warning(
+                f"RedisSipStateBackend.clear_device_auth_failures error: {e}"
+            )
 
     async def check_register_renewal(self, gb_id: str, call_id: str) -> bool:
         """检查是否为注册续约（同一 gb_id 的 call_id 未变）。
