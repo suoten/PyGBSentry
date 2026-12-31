@@ -197,9 +197,29 @@ async def get_current_user(
             extra_summary=(f"key_id={matched.id}; key_prefix={matched.key_prefix}; subject_user_id={matched.user_id}"),
         )
         raise credentials_exception
-    if matched.tenant_id:
-        user.tenant_id = matched.tenant_id
+    key_tenant_id = (matched.tenant_id or "default").strip() or "default"
+    user_tenant_id = (user.tenant_id or "default").strip() or "default"
+    if user_tenant_id != key_tenant_id:
+        await safe_auth_audit(
+            db,
+            module="auth",
+            action="api_key_auth",
+            source="api_key",
+            operator=user.username or "unknown",
+            result="failed",
+            tenant_id=key_tenant_id,
+            status_code=401,
+            detail="tenant_mismatch",
+            extra_summary=(
+                f"key_id={matched.id}; key_tenant_id={key_tenant_id}; "
+                f"user_tenant_id={user_tenant_id}"
+            ),
+        )
+        raise credentials_exception
 
+    # API keys may authenticate only their subject's own tenant. Never rewrite
+    # the User ORM tenant from key metadata: doing so would turn a mismatched
+    # key record into cross-tenant impersonation.
     # FIX: [2026-07-04] 使用独立 session 更新 API key last_used_at，避免 commit 失败后
     # rollback 使调用方 session 中的 user 对象过期，导致后续属性访问触发异步懒加载
     # 异常 (MissingGreenlet) → HTTP 500。 [全栈工程师]
