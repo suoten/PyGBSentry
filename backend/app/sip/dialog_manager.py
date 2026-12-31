@@ -79,9 +79,10 @@ class DialogManager:
         self._on_session_refresh = None
         self._on_session_timeout = None
 
-    def _key(self, call_id: str, from_tag: str) -> str:
-        """Internal helper:  key."""
-        return f"{call_id}|{from_tag}"
+    def _key(self, call_id: str, from_tag: str, to_tag: str = "") -> str:
+        """Return an early-dialog or uniquely identified confirmed-dialog key."""
+        base = f"{call_id}|{from_tag}"
+        return f"{base}|{to_tag}" if to_tag else base
 
     def _get_redis(self):
         """Internal helper:  get redis."""
@@ -129,7 +130,7 @@ class DialogManager:
         if r is None:
             return
         try:
-            redis_key = f"gb:sip:dialog:{snapshot['call_id']}|{snapshot['from_tag']}"
+            redis_key = f"gb:sip:dialog:{snapshot['call_id']}|{snapshot['from_tag']}" + (f"|{snapshot['to_tag']}" if snapshot.get("to_tag") else "")
             await r.setex(redis_key, self._ttl_seconds, json.dumps(snapshot, ensure_ascii=False))
         except Exception as e:
             logger.warning(f"Redis persist dialog failed: {e}")
@@ -214,7 +215,7 @@ class DialogManager:
                     if state == DialogState.TERMINATED:
                         await r.delete(key)
                         continue
-                    dialog_key = self._key(call_id, from_tag)
+                    dialog_key = self._key(call_id, from_tag, data.get("to_tag", ""))
                     if dialog_key in self._dialogs:
                         continue
                     dialog = Dialog(
@@ -293,13 +294,34 @@ class DialogManager:
             remote_target: Optional Contact URI from the remote party.
             route_set: Optional list of Route header values (from Record-Route of the response).
         """
-        key = self._key(call_id, from_tag)
-        # 持有_global_lock的同时获取dialog._lock，消除竞态窗口
-        # 之前：释放_global_lock后再获取dialog._lock，期间其他协程可terminate同一dialog
+        early_key = self._key(call_id, from_tag)
+        confirmed_key = self._key(call_id, from_tag, to_tag)
         async with self._global_lock:
-            dialog = self._dialogs.get(key)
-            if not dialog:
+            dialog = self._dialogs.get(confirmed_key) or self._dialogs.get(early_key)
+            if dialog is None or dialog.is_terminated():
                 return None
+            # Forked INVITEs may receive multiple 2xx responses with distinct To-tags.
+            if dialog.to_tag and dialog.to_tag != to_tag:
+                existing_fork = self._dialogs.get(confirmed_key)
+                if existing_fork is not None:
+                    dialog = existing_fork
+                else:
+                    dialog = Dialog(
+                        call_id=dialog.call_id,
+                        from_tag=dialog.from_tag,
+                        to_tag=to_tag,
+                        cseq=dialog.cseq,
+                        state=DialogState.CONFIRMED,
+                        created_at=dialog.created_at,
+                        updated_at=time.time(),
+                        local_seq=dialog.local_seq,
+                        remote_seq=dialog.remote_seq,
+                        remote_target=dialog.remote_target,
+                        route_set=list(dialog.route_set),
+                        secure=dialog.secure,
+                        session_data={k: v for k, v in dialog.session_data.items() if k != "_session_timer_task"},
+                    )
+                    self._dialogs[confirmed_key] = dialog
             async with dialog._lock:
                 if dialog.is_terminated():
                     return None
@@ -312,16 +334,15 @@ class DialogManager:
                     dialog.remote_target = remote_target
                 if route_set is not None:
                     dialog.route_set = route_set
-                # FIX R24-SEVERE: 锁内捕获快照，锁外 fire-and-forget 持久化
                 self._schedule_persist(self._snapshot_dialog(dialog))
                 return dialog
 
-    async def get_dialog(self, call_id: str, from_tag: str) -> Dialog | None:
+    async def get_dialog(self, call_id: str, from_tag: str, to_tag: str = "") -> Dialog | None:
         """Return dialog."""
         # P2 竞态条件 — 读取方法添加锁保护
-        key = self._key(call_id, from_tag)
+        key = self._key(call_id, from_tag, to_tag)
         async with self._global_lock:
-            return self._dialogs.get(key)
+            return self._dialogs.get(key) or (self._dialogs.get(self._key(call_id, from_tag)) if not to_tag else None)
 
     async def find_by_call_id(self, call_id: str) -> list[Dialog]:
         """Find by call id."""
@@ -329,12 +350,14 @@ class DialogManager:
         async with self._global_lock:
             return [d for d in self._dialogs.values() if d.call_id == call_id and not d.is_terminated()]
 
-    async def terminate_dialog(self, call_id: str, from_tag: str) -> Dialog | None:
+    async def terminate_dialog(self, call_id: str, from_tag: str, to_tag: str = "") -> Dialog | None:
         """Terminate dialog."""
-        key = self._key(call_id, from_tag)
+        key = self._key(call_id, from_tag, to_tag)
         # 持有_global_lock的同时获取dialog._lock，消除竞态窗口
         async with self._global_lock:
             dialog = self._dialogs.get(key)
+            if dialog is None and not to_tag:
+                dialog = self._dialogs.get(self._key(call_id, from_tag))
             if not dialog:
                 return None
             async with dialog._lock:
@@ -379,12 +402,12 @@ class DialogManager:
                 return None
             return dialog._lock
 
-    async def next_cseq(self, call_id: str, from_tag: str) -> int | None:
+    async def next_cseq(self, call_id: str, from_tag: str, to_tag: str = "") -> int | None:
         """Next cseq."""
         # 持有_global_lock的同时获取dialog._lock，消除竞态窗口
-        key = self._key(call_id, from_tag)
+        key = self._key(call_id, from_tag, to_tag)
         async with self._global_lock:
-            dialog = self._dialogs.get(key)
+            dialog = self._dialogs.get(key) or (self._dialogs.get(self._key(call_id, from_tag)) if not to_tag else None)
             if not dialog:
                 return None
             async with dialog._lock:
