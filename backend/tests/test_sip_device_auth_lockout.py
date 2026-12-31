@@ -262,3 +262,54 @@ async def test_rejected_digest_replay_counts_failure_only_for_known_identity(mon
     await handlers._record_known_device_auth_failure("unknown-device", False)
 
     assert calls == ["known-device"]
+
+
+@pytest.mark.asyncio
+async def test_register_ip_failure_helper_counts_digest_replay_failures(monkeypatch):
+    from app.sip import handlers
+
+    class Backend:
+        def __init__(self):
+            self.recorded = []
+
+        async def record_auth_failure(self, ip):
+            self.recorded.append(ip)
+            return 1
+
+    class Session:
+        async def scalar(self, query):
+            raise AssertionError("blacklist lookup is not expected below threshold")
+
+    backend = Backend()
+    monkeypatch.setattr(handlers, "get_sip_state_backend", lambda: backend)
+
+    await handlers._record_register_ip_auth_failure("192.0.2.10", Session(), object())
+
+    assert backend.recorded == ["192.0.2.10"]
+
+
+@pytest.mark.asyncio
+async def test_register_ip_failure_helper_applies_existing_blacklist_threshold(monkeypatch):
+    from app.sip import handlers
+
+    class Backend:
+        def __init__(self):
+            self.cleared = []
+
+        async def record_auth_failure(self, ip):
+            return 5
+
+        async def clear_auth_failure(self, ip):
+            self.cleared.append(ip)
+
+    class Session:
+        async def scalar(self, query):
+            return object()  # Existing blacklist entry; avoid duplicate insertion.
+
+    backend = Backend()
+    monkeypatch.setattr(handlers, "get_sip_state_backend", lambda: backend)
+    monkeypatch.setattr(handlers, "_log_with_trace", lambda *args, **kwargs: None)
+
+    await handlers._record_register_ip_auth_failure("192.0.2.11", Session(), object())
+
+    assert backend.cleared == ["192.0.2.11"]
