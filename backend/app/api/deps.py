@@ -210,10 +210,7 @@ async def get_current_user(
             tenant_id=key_tenant_id,
             status_code=401,
             detail="tenant_mismatch",
-            extra_summary=(
-                f"key_id={matched.id}; key_tenant_id={key_tenant_id}; "
-                f"user_tenant_id={user_tenant_id}"
-            ),
+            extra_summary=f"key_id={matched.id}; key_tenant_id={key_tenant_id}; user_tenant_id={user_tenant_id}",
         )
         raise credentials_exception
 
