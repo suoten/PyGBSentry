@@ -97,3 +97,38 @@ def test_request_and_response_transaction_keys_match_with_tabbed_cseq():
     response.headers["CSeq"] = request.get_header("CSeq")
 
     assert tx_key_from_request(request) == tx_key_from_response(response)
+
+def test_legacy_via_without_branch_matches_request_and_response_keys():
+    from app.sip.transactions import tx_key_from_request, tx_key_from_response
+
+    request = SipMessage()
+    request.method = "REGISTER"
+    request.headers["Via"] = "SIP/2.0/UDP device.example:5060"
+    request.headers["Call-ID"] = "legacy-call"
+    request.headers["CSeq"] = "23 REGISTER"
+
+    response = SipMessage()
+    response.status_code = 200
+    response.headers["Via"] = request.get_header("Via")
+    response.headers["Call-ID"] = request.get_header("Call-ID")
+    response.headers["CSeq"] = request.get_header("CSeq")
+
+    assert tx_key_from_request(request) == tx_key_from_response(response)
+
+
+def test_transaction_keys_distinguish_different_via_sent_by_values():
+    from app.sip.transactions import tx_key_from_request
+
+    first = SipMessage()
+    first.method = "REGISTER"
+    first.headers["Via"] = "SIP/2.0/UDP device-a.example:5060;branch=z9hG4bK-shared"
+    first.headers["Call-ID"] = "shared-call"
+    first.headers["CSeq"] = "1 REGISTER"
+
+    second = SipMessage()
+    second.method = "REGISTER"
+    second.headers["Via"] = "SIP/2.0/UDP device-b.example:5060;branch=z9hG4bK-shared"
+    second.headers["Call-ID"] = "shared-call"
+    second.headers["CSeq"] = "1 REGISTER"
+
+    assert tx_key_from_request(first) != tx_key_from_request(second)
