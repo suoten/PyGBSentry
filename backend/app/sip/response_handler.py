@@ -538,6 +538,7 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
             record_route=message.get_header("Record-Route"),  # GB28181协议 — 传递Record-Route头到dialog
             # P1-fix [2026-07-17]: SIP Session Timer (RFC 4028) — 传递 200 OK 中的 Session-Expires 头域
             session_expires_header=message.get_header("Session-Expires"),
+            contact=message.get_header("Contact"),
         )
         # C-19 4xx-6xx错误处理 — 原elif分支因call_id非空为死代码，移入此分支
         if status_code >= 400:
