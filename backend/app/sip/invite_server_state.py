@@ -278,10 +278,10 @@ class InviteServerState:
         logger.info("invite_server_state started")
 
     def set_sender(self, sender: Callable) -> None:
-        """设置 SIP 响应发送回调。
+        """设置 INVITE 事务消息发送回调。
 
-        回调签名：``sender(transport, proto, addr, msg) -> None``（可为 async）。
-        用于 Timer H 超时后发送 BYE。
+        回调签名：``sender(transport, proto, addr, msg) -> bool``（可为 async）。
+        最终响应重传沿用响应发送路径；Timer H 清理时的 BYE 使用请求发送路径。
         """
         self._sender = sender
 
