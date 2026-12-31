@@ -408,3 +408,41 @@ class TestDialogRouteHelpers:
         assert _sip_name_addr_uri('sip:cam.example:5060;transport=tcp') == (
             'sip:cam.example:5060;transport=tcp'
         )
+
+
+    def test_dialog_route_plan_uses_loose_route_proxy_as_next_hop(self):
+        from app.sip.invite import _dialog_route_plan
+
+        remote = "sip:camera@example.com:5060"
+        route = ["<sip:proxy.example.com:5070;lr>"]
+        assert _dialog_route_plan(remote, route) == (
+            remote,
+            "<sip:proxy.example.com:5070;lr>",
+            "sip:proxy.example.com:5070;lr",
+        )
+
+    def test_dialog_route_plan_applies_strict_route_rewrite(self):
+        from app.sip.invite import _dialog_route_plan
+
+        remote = "sip:camera@example.com:5060"
+        route = ["<sip:strict-proxy.example.com:5070>"]
+        assert _dialog_route_plan(remote, route) == (
+            "sip:strict-proxy.example.com:5070",
+            f"<{remote}>",
+            "sip:strict-proxy.example.com:5070",
+        )
+
+    def test_sip_uri_target_parses_host_port_and_transport(self):
+        from app.sip.invite import _sip_uri_target
+
+        assert _sip_uri_target("sip:proxy@example.com:5070;transport=tcp") == (
+            "example.com",
+            5070,
+            "TCP",
+        )
+        assert _sip_uri_target("sip:proxy@[2001:db8::1]:5060;transport=udp") == (
+            "2001:db8::1",
+            5060,
+            "UDP",
+        )
+        assert _sip_uri_target("sips:proxy@example.com") is None
