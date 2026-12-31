@@ -316,3 +316,49 @@ class TestInviteStateCleanup:
         assert state.stream_switch_rollback_depth == {}
         assert state.cascade_call_ids == {}
         assert state.invite_pending == {}
+
+
+class TestByeResponseMatching:
+    @staticmethod
+    def _message(call_id, cseq, from_tag, to_tag):
+        message = SipMessage()
+        message.headers["Call-ID"] = call_id
+        message.headers["CSeq"] = cseq
+        message.headers["From"] = f"<sip:local@example.test>;tag={from_tag}"
+        message.headers["To"] = f"<sip:remote@example.test>;tag={to_tag}"
+        return message
+
+    def test_matches_exact_call_cseq_and_dialog_tags(self):
+        from app.sip.invite import _bye_response_matches
+
+        request = self._message("fork-call", "12 BYE", "local-a", "remote-a")
+        response = self._message("fork-call", "12 BYE", "local-a", "remote-a")
+        assert _bye_response_matches(request, response)
+
+    def test_rejects_response_for_another_fork(self):
+        from app.sip.invite import _bye_response_matches
+
+        request = self._message("fork-call", "12 BYE", "local-a", "remote-a")
+        response = self._message("fork-call", "12 BYE", "local-a", "remote-b")
+        assert not _bye_response_matches(request, response)
+
+    def test_rejects_response_with_different_cseq_number(self):
+        from app.sip.invite import _bye_response_matches
+
+        request = self._message("fork-call", "12 BYE", "local-a", "remote-a")
+        response = self._message("fork-call", "13 BYE", "local-a", "remote-a")
+        assert not _bye_response_matches(request, response)
+
+    def test_accepts_horizontal_whitespace_in_cseq(self):
+        from app.sip.invite import _bye_response_matches
+
+        request = self._message("fork-call", "12\\tBYE", "local-a", "remote-a")
+        response = self._message("fork-call", "12 BYE", "local-a", "remote-a")
+        assert _bye_response_matches(request, response)
+
+    def test_rejects_non_bye_cseq(self):
+        from app.sip.invite import _bye_response_matches
+
+        request = self._message("fork-call", "12 BYE", "local-a", "remote-a")
+        response = self._message("fork-call", "12 INVITE", "local-a", "remote-a")
+        assert not _bye_response_matches(request, response)
