@@ -3187,8 +3187,21 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
                         session.add(cascade_session)
                         await session.commit()
 
-                        await send_response(transport, proto, addr, resp)
-                        await invite_server_state.start_2xx_retransmit(invite_state_key, resp)
+                        if not await invite_server_state.claim_final_response(invite_state_key, resp):
+                            if await invite_server_state.is_cancelled(invite_state_key):
+                                cancelled_resp = create_response(message, 487, "Request Terminated", received_addr=addr)
+                                if await invite_server_state.claim_final_response(invite_state_key, cancelled_resp):
+                                    sent = await send_response(transport, proto, addr, cancelled_resp)
+                                    if sent:
+                                        await invite_server_state.start_2xx_retransmit(invite_state_key, cancelled_resp)
+                                    else:
+                                        await invite_server_state.pop(invite_state_key)
+                            return
+                        sent = await send_response(transport, proto, addr, resp)
+                        if sent:
+                            await invite_server_state.start_2xx_retransmit(invite_state_key, resp)
+                        else:
+                            await invite_server_state.pop(invite_state_key)
                         return
 
                 except Exception as e:
