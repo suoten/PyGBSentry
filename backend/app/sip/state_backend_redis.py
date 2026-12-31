@@ -757,11 +757,12 @@ class RedisSipStateBackend:
             return
         client = self._get_client()
         if not client:
-            return
+            raise RuntimeError("Redis is unavailable while clearing REGISTER identity")
         try:
             await client.delete(f"{self._register_call_id_prefix}{g}")
         except Exception as e:
             logger.warning(f"RedisSipStateBackend.clear_register_call_id error: {e}")
+            raise RuntimeError("Redis REGISTER identity cleanup is unavailable") from e
 
     async def record_register_call_id(self, gb_id: str, call_id: str, ttl: int = 3660) -> None:
         """记录注册 call_id，用于续约检测。"""
