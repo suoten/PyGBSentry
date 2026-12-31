@@ -22,6 +22,7 @@ class SipStateBackend(Protocol):
     async def check_register_renewal(self, gb_id: str, call_id: str) -> bool: ...
     async def record_register_call_id(self, gb_id: str, call_id: str, ttl: int = 3660) -> None: ...
     async def clear_register_call_id(self, gb_id: str) -> None: ...
+    async def refresh_register_call_id(self, gb_id: str, call_id: str, ttl: int = 3660) -> bool: ...
 
 
 class LocalSipStateBackend:
@@ -314,6 +315,27 @@ class LocalSipStateBackend:
                 self._register_call_ids_ts.pop(key, None)
                 return False
             return existing == cid
+
+    async def refresh_register_call_id(self, gb_id: str, call_id: str, ttl: int = 3660) -> bool:
+        """Atomically extend TTL only while the stored Call-ID still matches."""
+        key = str(gb_id or "").strip()
+        cid = str(call_id or "").strip()
+        if not key or not cid:
+            return False
+        try:
+            effective_ttl = int(ttl) if ttl and int(ttl) > 0 else 3660
+        except (TypeError, ValueError):
+            effective_ttl = 3660
+        async with self._register_call_ids_lock:
+            existing = self._register_call_ids.get(key)
+            expires_at = self._register_call_ids_ts.get(key, 0.0)
+            if existing != cid or time.time() >= expires_at:
+                if existing is not None and time.time() >= expires_at:
+                    self._register_call_ids.pop(key, None)
+                    self._register_call_ids_ts.pop(key, None)
+                return False
+            self._register_call_ids_ts[key] = time.time() + effective_ttl
+            return True
 
     async def clear_register_call_id(self, gb_id: str) -> None:
         key = str(gb_id or "").strip()
