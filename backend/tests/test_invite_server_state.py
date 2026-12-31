@@ -229,7 +229,7 @@ async def test_timer_h_bye_uses_dialog_target_tags_route_and_new_via():
     state = InviteServerState()
     invite = _invite("z9hG4bK-dialog-bye")
     invite.headers["Contact"] = "<sip:caller@192.0.2.10:5070;transport=udp>"
-    invite.headers["Record-Route"] = "<sip:proxy-a.example;lr>, <sip:proxy-b.example;lr>"
+    invite.headers["Record-Route"] = "<sip:proxy-a@192.0.2.10:5060;lr>, <sip:proxy-b@192.0.2.20:5060;lr>"
     response = SipMessage()
     response.status_code = 200
     response.headers["To"] = "<sip:device@example.com>;tag=local-tag"
@@ -254,7 +254,8 @@ async def test_timer_h_bye_uses_dialog_target_tags_route_and_new_via():
     assert bye.get_header("CSeq") == "1 BYE"
     assert "branch=z9hG4bK" in bye.get_header("Via")
     assert bye.get_header("Via") != invite.get_header("Via")
-    assert bye.get_header("Route") == "<sip:proxy-a.example;lr>, <sip:proxy-b.example;lr>"
+    assert bye.get_header("Route") == "<sip:proxy-b@192.0.2.20:5060;lr>, <sip:proxy-a@192.0.2.10:5060;lr>"
+    assert sent[0][2] == ("192.0.2.20", 5060)
 
 
 @pytest.mark.asyncio
