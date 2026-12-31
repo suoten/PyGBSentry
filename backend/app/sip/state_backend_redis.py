@@ -155,17 +155,7 @@ else
     -- Backfill the index for keys created before the bounded index was deployed.
     redis.call('ZADD', index_key, latest[2], ip)
     redis.call('EXPIRE', index_key, key_ttl)
-    local tracked = redis.call('ZCARD', index_key)
-    if tracked > max_size then
-        local candidates = redis.call('ZRANGE', index_key, 0, tracked - 1)
-        for _, old_ip in ipairs(candidates) do
-            if old_ip ~= ip and tracked > max_size then
-                redis.call('DEL', prefix .. old_ip)
-                redis.call('ZREM', index_key, old_ip)
-                tracked = tracked - 1
-            end
-        end
-    end
+    -- Backfilled active windows are security state; retain them above the soft cap.
 end
 return removed
 """
