@@ -222,3 +222,58 @@ async def test_udp_non_2xx_timer_h_expiry_does_not_send_bye(monkeypatch):
 
     assert bye_calls == []
     assert key not in state._items
+
+
+@pytest.mark.asyncio
+async def test_timer_h_bye_uses_dialog_target_tags_route_and_new_via():
+    state = InviteServerState()
+    invite = _invite("z9hG4bK-dialog-bye")
+    invite.headers["Contact"] = "<sip:caller@192.0.2.10:5070;transport=udp>"
+    invite.headers["Record-Route"] = "<sip:proxy-a.example;lr>, <sip:proxy-b.example;lr>"
+    response = SipMessage()
+    response.status_code = 200
+    response.headers["To"] = "<sip:device@example.com>;tag=local-tag"
+
+    await state.put(invite.call_id, invite, ("192.0.2.10", 5070), "UDP", object())
+    key = state.key_for_message(invite)
+    state._items[key].final_response = response
+    sent = []
+
+    async def capture_sender(transport, proto, addr, message):
+        sent.append((transport, proto, addr, message))
+
+    state.set_sender(capture_sender)
+    await state._send_bye_on_timeout(key)
+
+    assert len(sent) == 1
+    bye = sent[0][3]
+    assert bye.method == "BYE"
+    assert bye.uri == "sip:caller@192.0.2.10:5070;transport=udp"
+    assert bye.get_header("From") == "<sip:device@example.com>;tag=local-tag"
+    assert bye.get_header("To") == "<sip:caller@example.com>;tag=caller"
+    assert bye.get_header("CSeq") == "1 BYE"
+    assert "branch=z9hG4bK" in bye.get_header("Via")
+    assert bye.get_header("Via") != invite.get_header("Via")
+    assert bye.get_header("Route") == "<sip:proxy-b.example;lr>, <sip:proxy-a.example;lr>"
+
+
+@pytest.mark.asyncio
+async def test_timer_h_bye_is_not_sent_without_dialog_contact_or_tags():
+    state = InviteServerState()
+    invite = _invite("z9hG4bK-incomplete-bye")
+    response = SipMessage()
+    response.status_code = 200
+    response.headers["To"] = "<sip:device@example.com>;tag=local-tag"
+
+    await state.put(invite.call_id, invite, ("192.0.2.1", 5060), "UDP", object())
+    key = state.key_for_message(invite)
+    state._items[key].final_response = response
+    sent = []
+
+    async def capture_sender(transport, proto, addr, message):
+        sent.append(message)
+
+    state.set_sender(capture_sender)
+    await state._send_bye_on_timeout(key)
+
+    assert sent == []
