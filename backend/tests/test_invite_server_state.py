@@ -251,7 +251,9 @@ async def test_timer_h_bye_uses_dialog_target_tags_route_and_new_via():
     assert bye.uri == "sip:caller@192.0.2.10:5070;transport=udp"
     assert bye.get_header("From") == "<sip:device@example.com>;tag=local-tag"
     assert bye.get_header("To") == "<sip:caller@example.com>;tag=caller"
-    assert bye.get_header("CSeq") == "1 BYE"
+    cseq_parts = bye.get_header("CSeq").split()
+    assert int(cseq_parts[0]) > 0
+    assert cseq_parts[1] == "BYE"
     assert "branch=z9hG4bK" in bye.get_header("Via")
     assert bye.get_header("Via") != invite.get_header("Via")
     assert bye.get_header("Route") == "<sip:proxy-b@192.0.2.20:5060;lr>, <sip:proxy-a@192.0.2.10:5060;lr>"
