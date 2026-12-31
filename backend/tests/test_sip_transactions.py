@@ -331,3 +331,36 @@ async def test_non_2xx_ack_confirms_completed_invite_transaction():
 
     await manager.confirm_transaction(tx.key)
     assert tx.state == "Confirmed"
+
+
+@pytest.mark.asyncio
+async def test_invite_2xx_transaction_uses_timer_l_and_terminates(monkeypatch):
+    import asyncio
+
+    manager = SipServerTransactionManager()
+    invite = SipMessage()
+    invite.method = "INVITE"
+    invite.headers["Via"] = "SIP/2.0/UDP caller.example:5060;branch=z9hG4bK-timer-l"
+    invite.headers["Call-ID"] = "timer-l-call"
+    invite.headers["CSeq"] = "9 INVITE"
+
+    tx, is_new = await manager.get_or_create(invite)
+    assert is_new is True
+    response = SipMessage()
+    response.status_code = 200
+
+    await manager.update_state(tx.key, response)
+    assert tx.state == "Accepted"
+    assert len(tx.timers) == 1
+
+    # A retransmitted 2xx must not restart or duplicate Timer L.
+    await manager.update_state(tx.key, response)
+    assert len(tx.timers) == 1
+
+    for timer in tx.timers:
+        timer.cancel()
+    tx.timers.clear()
+    await manager.start_timer_l(tx.key, timeout=0)
+    await asyncio.sleep(0.01)
+
+    assert await manager.get_transaction(tx.key) is None
