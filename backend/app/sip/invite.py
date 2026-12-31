@@ -2883,7 +2883,7 @@ class SipInvite:
         """发送会话内 re-INVITE 进行 Session Timer 保活（RFC 4028）。
 
         在已确认的 dialog 内发送 re-INVITE，复用原 Call-ID、From tag、To tag，
-        CSeq 通过 ``_next_cseq()`` 单调递增，Via branch 使用 ``secrets.token_hex(8)`` 生成。
+        CSeq 由 DialogManager 按分支原子递增，Via branch 使用 ``secrets.token_hex(8)`` 生成。
         携带与原 INVITE 相同的 Session-Expires 头域。
 
         Args:
