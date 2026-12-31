@@ -1463,6 +1463,15 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
         stmt = select(Asset).where(Asset.gb_id == gb_id)
         result = await session.execute(stmt)
         asset = result.scalars().first()
+        # Apply device-level lockout only to known database identities. Unknown
+        # usernames remain protected by the source-IP failure counter without
+        # allowing arbitrary REGISTER usernames to allocate device lock state.
+        if asset or platform:
+            if await _check_device_auth_locked(gb_id):
+                _log_with_trace("warning", f"REGISTER rejected for {gb_id}: device digest auth is temporarily locked.", message)
+                resp = create_response(message, 403, "Forbidden - Device Auth Locked", received_addr=addr)
+                await send_response(transport, proto, addr, resp)
+                return
         if asset and asset.password:
             _auth_diag["asset_match"] = True
             _asset_pw = asset.decrypted_password
@@ -1724,6 +1733,9 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
                     )
                     return
 
+                if asset or platform:
+                    await _record_auth_failure(gb_id)
+
                 try:
                     backend = get_sip_state_backend()
                     fail_count = await backend.record_auth_failure(real_ip)
@@ -1750,6 +1762,9 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
                         logger.warning(f"Failed to clear auth failure count: {e}")
 
                 return
+
+        if asset or platform:
+            await _clear_auth_failures(gb_id)
 
         now = datetime.datetime.now(datetime.timezone.utc)
         expires = message.get_header("Expires")
