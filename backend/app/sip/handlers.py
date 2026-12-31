@@ -1807,6 +1807,17 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
             expires_int = 3600
 
         register_call_id = (message.get_header("Call-ID") or "").strip()
+        if expires_int == 0:
+            # A deregistration ends the current renewal identity. Without this,
+            # a quick re-REGISTER reusing the UA's Call-ID can be misclassified
+            # as a renewal and skip the full registration path.
+            try:
+                backend = get_sip_state_backend()
+                if hasattr(backend, "clear_register_call_id"):
+                    await backend.clear_register_call_id(gb_id)
+            except Exception as clear_err:
+                logger.warning(f"Failed to clear REGISTER Call-ID after deregistration: {clear_err}")
+
         if register_call_id and expires_int > 0:
             try:
                 backend = get_sip_state_backend()
@@ -1870,7 +1881,7 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
             except Exception as e:
                 logger.warning(f"Register renewal check failed (non-critical): {e}")
 
-        if register_call_id:
+        if register_call_id and expires_int > 0:
             try:
                 backend = get_sip_state_backend()
                 if hasattr(backend, "record_register_call_id"):
