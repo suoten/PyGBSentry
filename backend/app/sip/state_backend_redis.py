@@ -80,6 +80,21 @@ return 1
 """
 
 
+
+# cleanup_auth_failures: prune expired entries and delete an empty key atomically.
+# This must be one Lua operation so a concurrent record_auth_failure cannot be
+# lost between ZCARD and DEL on another application instance.
+_LUA_CLEANUP_AUTH_FAILURE_KEY = """
+local key = KEYS[1]
+local cutoff = tonumber(ARGV[1])
+local removed = redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
+if redis.call('ZCARD', key) == 0 then
+    redis.call('DEL', key)
+end
+return removed
+"""
+
+
 class RedisSipStateBackend:
     """Redis-backed SipStateBackend for multi-instance deployments.
 
@@ -347,12 +362,14 @@ class RedisSipStateBackend:
         try:
             async for key in client.scan_iter(match=f"{self._auth_failure_prefix}*", count=200):
                 try:
-                    removed = await client.zremrangebyscore(key, 0, cutoff)
-                    cleaned += int(removed)
-                    # 检查是否为空，空则删除
-                    remaining = await client.zcard(key)
-                    if remaining == 0:
-                        await client.delete(key)
+                    # Atomic with record_auth_failure writes across all app instances.
+                    removed = await client.eval(
+                        _LUA_CLEANUP_AUTH_FAILURE_KEY,
+                        1,
+                        key,
+                        str(cutoff),
+                    )
+                    cleaned += int(removed or 0)
                 except Exception as e:
                     logger.debug(f"cleanup_auth_failures: key {key} skipped: {e}")
                     continue
