@@ -4348,8 +4348,7 @@ def init_handlers():
                 "invite_server_state refused to send a SIP response through its request sender"
             )
             return False
-        _bg_create_task(plugin_manager.emit(HOOK_ON_SIP_SEND, request, addr, proto))
-        return await send_sip_bytes(proto, transport, addr, request.to_bytes())
+        return await send_sip_bytes(proto, transport, addr, request.to_bytes(), parsed_msg=request)
 
     invite_server_state.set_sender(_send_invite_server_request)
     # 启动时从DB恢复活跃SSRC，防止进程重启后SSRC冲突
