@@ -262,6 +262,12 @@ class TestRedisAuthFailureLuaIntegration:
             assert await backend.cleanup_auth_failures() == 1
             assert await client.exists(f"{backend._auth_failure_prefix}{stale_ip}") == 0
             assert await client.zrange(backend._auth_failure_index_key, 0, -1) == ["192.0.2.2"]
+
+            concurrent_counts = await asyncio.gather(
+                *(backend.record_auth_failure("192.0.2.4") for _ in range(25))
+            )
+            assert sorted(concurrent_counts) == list(range(1, 26))
+            assert await client.zcard(f"{backend._auth_failure_prefix}192.0.2.4") == 25
         finally:
             keys = [key async for key in client.scan_iter(match=f"{prefix}:*")]
             if keys:
