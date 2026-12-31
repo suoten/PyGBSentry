@@ -268,7 +268,7 @@ class DialogManager:
                 session_data=session_data or {},
             )
             self._dialogs[key] = dialog
-            if len(self._dialogs) > self._max_dialogs:
+            if len({id(item) for item in self._dialogs.values()}) > self._max_dialogs:
                 await self._evict_oldest()
             # FIX R24-SEVERE: 锁内捕获快照，锁外 fire-and-forget 持久化（避免 Redis I/O 阻塞 _global_lock）
             self._schedule_persist(self._snapshot_dialog(dialog))
@@ -705,33 +705,49 @@ class DialogManager:
         return to_terminate
 
     async def _evict_oldest(self) -> None:
-        """Internal helper:  evict oldest."""
+        """Evict unique dialog objects without leaving stale alias keys."""
         now = time.time()
-        expired = [k for k, d in self._dialogs.items() if d.is_terminated() or (now - d.updated_at) > self._ttl_seconds]
-        for k in expired:
-            self._dialogs.pop(k, None)
-        if len(self._dialogs) > self._max_dialogs:
-            # S-05: 优先驱逐 TERMINATED/EARLY 状态的 dialog，保护 CONFIRMED 活跃会话
-            # 否则活跃通话可能被意外终止
-            over = len(self._dialogs) - self._max_dialogs + 100
-            # 先从非 CONFIRMED 的 dialog 中驱逐（按 updated_at 最旧优先）
-            non_confirmed = [(k, d) for k, d in self._dialogs.items() if not d.is_confirmed()]
-            non_confirmed.sort(key=lambda x: x[1].updated_at)
+        unique = {id(dialog): dialog for dialog in self._dialogs.values()}
+
+        def remove_dialog(target: Dialog) -> None:
+            for key, dialog in list(self._dialogs.items()):
+                if dialog is target:
+                    self._dialogs.pop(key, None)
+
+        expired = [
+            dialog
+            for dialog in unique.values()
+            if dialog.is_terminated() or (now - dialog.updated_at) > self._ttl_seconds
+        ]
+        for dialog in expired:
+            remove_dialog(dialog)
+
+        unique = {id(dialog): dialog for dialog in self._dialogs.values()}
+        if len(unique) > self._max_dialogs:
+            # Prefer evicting EARLY dialogs; keep confirmed active calls whenever possible.
+            over = len(unique) - self._max_dialogs + 100
+            non_confirmed = sorted(
+                (dialog for dialog in unique.values() if not dialog.is_confirmed()),
+                key=lambda dialog: dialog.updated_at,
+            )
             evicted = 0
-            for k, d in non_confirmed:
+            for dialog in non_confirmed:
                 if evicted >= over:
                     break
-                self._dialogs.pop(k, None)
+                remove_dialog(dialog)
                 evicted += 1
-            # 如果非 CONFIRMED 不足以腾出空间，才驱逐 CONFIRMED（最后手段）
+
             if evicted < over:
-                confirmed = [(k, d) for k, d in self._dialogs.items() if d.is_confirmed()]
-                confirmed.sort(key=lambda x: x[1].updated_at)
-                for k, d in confirmed[: over - evicted]:
+                confirmed = sorted(
+                    (dialog for dialog in {id(item): item for item in self._dialogs.values()}.values() if dialog.is_confirmed()),
+                    key=lambda dialog: dialog.updated_at,
+                )
+                for dialog in confirmed[: over - evicted]:
                     logger.warning(
-                        f"S-05: Forced eviction of CONFIRMED dialog {k} (capacity limit {self._max_dialogs}, current {len(self._dialogs)})"
+                        f"S-05: Forced eviction of CONFIRMED dialog {self._key(dialog.call_id, dialog.from_tag, dialog.to_tag)} "
+                        f"(capacity limit {self._max_dialogs})"
                     )
-                    self._dialogs.pop(k, None)
+                    remove_dialog(dialog)
 
     async def cleanup_loop(self) -> None:
         """Cleanup loop."""
