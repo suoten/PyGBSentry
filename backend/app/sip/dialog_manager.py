@@ -669,9 +669,7 @@ class DialogManager:
             dialog = await self.get_dialog(call_id, from_tag, to_tag)
             if dialog is None or dialog.is_terminated():
                 return
-            current_expires = int(
-                dialog.session_data.get("session_expires", expires) or expires
-            )
+            current_expires = int(dialog.session_data.get("session_expires", expires) or expires)
             if current_expires <= 0:
                 return
             # expires/2 触发刷新（RFC 4028 §7）
