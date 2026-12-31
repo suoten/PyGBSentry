@@ -3934,65 +3934,41 @@ async def handle_cancel(message: SipMessage, addr: tuple, proto: str, transport)
 async def handle_ack(message: SipMessage, addr: tuple, proto: str, transport):
     _bg_create_task(plugin_manager.emit(HOOK_ON_SIP_RECEIVE, message, addr, proto))
     call_id = message.call_id
-    if call_id:
-        from app.sip.invite_server_state import invite_server_state
+    if not call_id:
+        return
 
-        # GB28181协议 — 验证ACK的From/To tag是否与原始INVITE匹配
-        async with invite_server_state._lock:
-            ctx = invite_server_state._items.get(call_id)
-        if ctx and ctx.message:
-            ack_from_tag = ""
-            ack_to_tag = ""
-            from_hdr = message.get_header("From") or ""
-            to_hdr = message.get_header("To") or ""
-            m_ftag = re.search(r";\s*tag=([^;>\s]+)", from_hdr, re.IGNORECASE)
-            m_ttag = re.search(r";\s*tag=([^;>\s]+)", to_hdr, re.IGNORECASE)
-            if m_ftag:
-                ack_from_tag = m_ftag.group(1).strip()
-            if m_ttag:
-                ack_to_tag = m_ttag.group(1).strip()
-            inv_from_tag = ""
-            inv_to_tag = ""
-            inv_from_hdr = ctx.message.get_header("From") or ""
-            inv_to_hdr = ctx.message.get_header("To") or ""
-            m_inv_ftag = re.search(r";\s*tag=([^;>\s]+)", inv_from_hdr, re.IGNORECASE)
-            m_inv_ttag = re.search(r";\s*tag=([^;>\s]+)", inv_to_hdr, re.IGNORECASE)
-            if m_inv_ftag:
-                inv_from_tag = m_inv_ftag.group(1).strip()
-            if m_inv_ttag:
-                inv_to_tag = m_inv_ttag.group(1).strip()
-            if ack_from_tag and inv_from_tag and ack_from_tag != inv_from_tag:
-                logger.warning(f"[GB28181] ACK From tag mismatch for call_id={call_id}: ack_from_tag={ack_from_tag} inv_from_tag={inv_from_tag}")
-                resp = create_response(message, 481, "Call/Transaction Does Not Exist", received_addr=addr)
-                await send_response(transport, proto, addr, resp)
-                return
-            if ack_to_tag and inv_to_tag and ack_to_tag != inv_to_tag:
-                logger.warning(f"[GB28181] ACK To tag mismatch for call_id={call_id}: ack_to_tag={ack_to_tag} inv_to_tag={inv_to_tag}")
-                resp = create_response(message, 481, "Call/Transaction Does Not Exist", received_addr=addr)
-                await send_response(transport, proto, addr, resp)
-                return
-        ok = await invite_server_state.mark_acked(call_id)
-        if ok:
-            stats = await invite_server_state.get_stats(call_id)
-            if stats:
-                _sip_debug_log("invite_ack_received", message, stats)
-            # W-01 收到ACK后将原INVITE事务状态从 Accepted 推进到 Confirmed
-            try:
-                from app.sip.transactions import server_tx_manager
+    from app.sip.invite_server_state import invite_server_state
+    from app.sip.transactions import ack_matches_invite, server_tx_manager, tx_key_from_request
 
-                # A 2xx ACK has its own Via branch. Confirm the original
-                # INVITE server transaction using the saved INVITE request.
-                invite_request = ctx.message if ctx and ctx.message else None
-                if invite_request is not None:
-                    from app.sip.transactions import tx_key_from_request
+    async with invite_server_state._lock:
+        ctx = invite_server_state._items.get(call_id)
+    if ctx is None or ctx.message is None:
+        return
 
-                    tx_key = tx_key_from_request(invite_request)
-                    await server_tx_manager.confirm_transaction(tx_key)
-            except Exception as _tx_err:
-                # R24-07: confirm_transaction 失败会导致事务卡在 Accepted 状态无法被 prune 清理，提升至 WARNING
-                logger.warning(f"confirm_transaction failed in handle_ack (call_id={call_id}): {_tx_err}")
-            await invite_server_state.pop(call_id)
-    return
+    invite_request = ctx.message
+    tx_key = tx_key_from_request(invite_request)
+    transaction = await server_tx_manager.get_transaction(tx_key)
+    if transaction is None or transaction.last_response is None:
+        return
+
+    if not ack_matches_invite(message, invite_request, transaction.last_response):
+        logger.warning(f"Ignoring ACK that does not match INVITE transaction: call_id={call_id}")
+        return
+
+    ok = await invite_server_state.mark_acked(call_id)
+    if not ok:
+        return
+
+    stats = await invite_server_state.get_stats(call_id)
+    if stats:
+        _sip_debug_log("invite_ack_received", message, stats)
+
+    try:
+        await server_tx_manager.confirm_transaction(tx_key)
+    except Exception as tx_err:
+        logger.warning(f"confirm_transaction failed in handle_ack (call_id={call_id}): {tx_err}")
+
+    await invite_server_state.pop(call_id)
 
 
 async def handle_info(message: SipMessage, addr: tuple, proto: str, transport):
