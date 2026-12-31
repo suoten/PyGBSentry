@@ -1820,6 +1820,7 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
 
         if register_call_id and expires_int > 0:
             try:
+                is_renewal = False
                 backend = get_sip_state_backend()
                 if hasattr(backend, "refresh_register_call_id"):
                     # Compare the Call-ID and extend its TTL atomically. A
