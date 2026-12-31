@@ -1458,6 +1458,31 @@ class SipInvite:
         if to_tag:
             to_header = f"{to_header};tag={to_tag}"
 
+        dialog = await dialog_manager.get_dialog(call_id, from_tag, to_tag)
+        request_uri = ""
+        route_header = ""
+        if dialog and dialog.remote_target:
+            request_uri, route_header, next_hop_uri = _dialog_route_plan(
+                dialog.remote_target, list(dialog.route_set or [])
+            )
+            target = _sip_uri_target(next_hop_uri) if next_hop_uri else None
+            if next_hop_uri and target is None:
+                logger.warning(
+                    f"[SipInvite BYE] Unsupported dialog route target={next_hop_uri} call_id={call_id}"
+                )
+                return False
+            if target:
+                host, port, proto = target
+                addr = (host, port)
+                try:
+                    transport = self.sip_server.get_transport(host, port, proto)
+                except Exception as route_transport_err:
+                    logger.warning(f"[SipInvite BYE] Failed to get dialog route transport: {route_transport_err}")
+                    return False
+                if not transport:
+                    logger.warning(f"[SipInvite BYE] No transport for dialog route {host}:{port}/{proto}")
+                    return False
+
         branch = f"z9hG4bK{secrets.token_hex(10)}"
         last_session_cseq = int(getattr(stream_session, "cseq", 1) or 1)
         cseq = await dialog_manager.next_cseq(call_id, from_tag, to_tag, minimum=last_session_cseq)
@@ -1467,13 +1492,15 @@ class SipInvite:
 
         req = SipMessage()
         req.method = "BYE"
-        req.uri = f"sip:{device_id}@{addr[0]}:{addr[1]}"
+        req.uri = request_uri or f"sip:{device_id}@{addr[0]}:{addr[1]}"
         req.version = "SIP/2.0"
         req.headers["Via"] = f"SIP/2.0/{proto} {sip_via_host()}:{settings.SIP_PORT};rport;branch={branch}"
         req.headers["From"] = f"<sip:{settings.SIP_ID}@{sip_from_to_host()}>;tag={from_tag}"
         req.headers["To"] = to_header
         req.headers["Call-ID"] = call_id
         req.headers["CSeq"] = f"{cseq} BYE"
+        if route_header:
+            req.headers["Route"] = route_header
         req.headers["Max-Forwards"] = "70"
         req.headers["User-Agent"] = settings.PROJECT_NAME
         _attach_trace_header(req)
