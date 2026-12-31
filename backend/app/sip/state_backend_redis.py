@@ -201,9 +201,18 @@ end
 local stale_ids = redis.call('ZRANGEBYSCORE', index_key, '-inf', cutoff)
 for _, stale_id in ipairs(stale_ids) do
     redis.call('DEL', failure_prefix .. stale_id)
-    redis.call('DEL', lock_prefix .. stale_id)
+    local stale_lock_key = lock_prefix .. stale_id
+    if redis.call('EXISTS', stale_lock_key) == 1 then
+        -- Legacy or stale index scores must not invalidate a still-live lock.
+        local ttl = redis.call('TTL', stale_lock_key)
+        if ttl < 1 then
+            ttl = math.max(1, tonumber(index_ttl) or 1)
+        end
+        redis.call('ZADD', index_key, now + ttl, stale_id)
+    else
+        redis.call('ZREM', index_key, stale_id)
+    end
 end
-redis.call('ZREMRANGEBYSCORE', index_key, '-inf', cutoff)
 
 redis.call('ZADD', failure_key, now, member)
 redis.call('ZREMRANGEBYSCORE', failure_key, '-inf', cutoff)
