@@ -364,3 +364,24 @@ async def test_invite_2xx_transaction_uses_timer_l_and_terminates(monkeypatch):
     await asyncio.sleep(0.01)
 
     assert await manager.get_transaction(tx.key) is None
+
+
+@pytest.mark.asyncio
+async def test_2xx_ack_does_not_confirm_accepted_invite_transaction():
+    manager = SipServerTransactionManager()
+    invite = SipMessage()
+    invite.method = "INVITE"
+    invite.headers["Via"] = "SIP/2.0/UDP caller.example:5060;branch=z9hG4bK-accepted-ack"
+    invite.headers["Call-ID"] = "accepted-ack-call"
+    invite.headers["CSeq"] = "10 INVITE"
+
+    tx, is_new = await manager.get_or_create(invite)
+    assert is_new is True
+    response = SipMessage()
+    response.status_code = 200
+    await manager.update_state(tx.key, response)
+    assert tx.state == "Accepted"
+
+    await manager.confirm_transaction(tx.key)
+
+    assert tx.state == "Accepted"
