@@ -36,8 +36,6 @@ os.environ.setdefault("LOG_DIR", _TEST_LOG_DIR)
 import app.core.config  # noqa: E402
 
 
-# --- Database fixtures ---
-
 @pytest.fixture(scope="session")
 def event_loop():
     """Create an event loop for the test session."""
@@ -45,6 +43,8 @@ def event_loop():
     yield loop
     loop.close()
 
+
+# --- Database fixtures ---
 
 @pytest_asyncio.fixture(scope="session")
 async def test_engine():

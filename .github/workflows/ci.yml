@@ -138,7 +138,17 @@ jobs:
         # The current PostgreSQL CI baseline is 24.37%; raise the ratcheting
         # threshold so test failures and coverage regressions block this job.
         env:
-          DATABASE_URL: postgresql+asyncpg://postgres:test@localhost:5432/test_db
+          DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test
           REDIS_URL: redis://localhost:6379/0
           SECRET_KEY: test-secret-key-for-ci
           MEDIA_SERVER_SECRET: test-media-secret
@@ -198,18 +208,48 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pytest pytest-asyncio pytest-cov pytest-mock httpx
+          pip install pytest pytest-asyncio pytest-cov pytest-mock httpx alembic asyncpg
+
+      - name: Apply database migrations
+        env:
+          DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test
+          SECRET_KEY: test-secret-key-for-ci
+          MEDIA_SERVER_SECRET: test-media-secret
+          APP_ENV: test
+        run: |
+          alembic upgrade head
 
       - name: Run integration tests
         env:
-          DATABASE_URL: postgresql+asyncpg://postgres:test@localhost:5432/test_db
+          DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test
           REDIS_URL: redis://localhost:6379/0
           SECRET_KEY: test-secret-key-for-ci
           MEDIA_SERVER_SECRET: test-media-secret
           APP_ENV: test
         run: |
-          # P2-26: 集成测试允许失败（continue-on-error），结果仅作参考
-          pytest tests/integration/ -v --tb=short || echo "::warning::Integration tests failed (non-blocking)"
+          # Integration tests use a separately migrated PostgreSQL database.
+          # Failures must block CI rather than being converted into warnings.
+          pytest tests/integration/ -v --tb=short --no-cov
 
       - name: Upload integration test results
         uses: actions/upload-artifact@v4
@@ -466,6 +506,7 @@ jobs:
   e2e-smoke:
     name: E2E Smoke Test
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [lint, test]
     defaults:
       run:
@@ -506,16 +547,41 @@ jobs:
           pip install -r requirements.txt
           pip install uvicorn
 
-      - name: Start backend server
+      - name: Apply database migrations
         env:
           DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
           POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: test
+          SECRET_KEY: test-secret-key-for-ci-smoke
+          MEDIA_SERVER_SECRET: test-media-secret
+          APP_ENV: test
+        run: alembic upgrade head
+
+      - name: Start backend and run smoke tests
+        env:
+          DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
           POSTGRES_DB: test_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test
           REDIS_HOST: localhost
           REDIS_PASSWORD: ""
           SECRET_KEY: test-secret-key-for-ci-smoke
+          FIELD_ENCRYPTION_KEY: test-field-encryption-key-for-ci
           MEDIA_SERVER_SECRET: test-media-secret
           APP_ENV: test
           SIP_IP: 0.0.0.0
@@ -523,24 +589,64 @@ jobs:
           BACKEND_PUBLIC_PORT: 8000
           SIP_DEFAULT_PASSWORD: test123
           ENABLE_OPENAPI_DOCS: "true"
+          EMBEDDED_ZLM_ENABLED: "false"
+          ENSURE_EMBEDDED_MEDIA_NODE_ON_STARTUP: "false"
+          GB28181_AUTO_ENSURE_EMBEDDED_MEDIA_NODE: "false"
+          MEDIA_SERVER_RTC_PORT: 18000
         run: |
-          uvicorn app.main:app --host 0.0.0.0 --port 8000 &
-          echo $! > server.pid
-          sleep 10
+          set -euo pipefail
+          # Stream backend logs into the Actions step while retaining a copy for failure diagnostics.
+          uvicorn app.main:app --host 0.0.0.0 --port 8000 > >(tee /tmp/pygbsentry-uvicorn.log) 2>&1 &
+          server_pid=$!
+          cleanup() {
+            status=$?
+            trap - EXIT
+            # Do not let a stuck ASGI lifespan shutdown hold the E2E job open indefinitely.
+            if kill -0 "$server_pid" 2>/dev/null; then
+              kill -TERM "$server_pid" 2>/dev/null || true
+              shutdown_deadline=$((SECONDS + 10))
+              while kill -0 "$server_pid" 2>/dev/null && (( SECONDS < shutdown_deadline )); do
+                sleep 0.5
+              done
+              if kill -0 "$server_pid" 2>/dev/null; then
+                echo "Backend did not stop after SIGTERM; forcing shutdown"
+                kill -KILL "$server_pid" 2>/dev/null || true
+              fi
+            fi
+            wait "$server_pid" 2>/dev/null || true
+            if [ "$status" -ne 0 ]; then
+              echo "Backend startup/smoke test failed; last 120 backend log lines:"
+              tail -n 120 /tmp/pygbsentry-uvicorn.log || true
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
 
-      - name: Run smoke test
-        # FIX [2026-09-22]: 咨询性 —— 与 Test 同属 PG 环境依赖链（同因失败），待夹具/环境修复后恢复阻断
-        continue-on-error: true
-        run: |
-          cd ..
-          python scripts/smoke_test.py --host localhost --port 8000 --timeout 30
+          ready=0
+          ready_deadline=$((SECONDS + 45))
+          while (( SECONDS < ready_deadline )); do
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              cat /tmp/pygbsentry-uvicorn.log
+              echo "Backend process exited before becoming ready"
+              exit 1
+            fi
+            # Bound each probe so an accepted-but-stalled HTTP connection cannot bypass the wall-clock deadline.
+            if curl --fail --silent --connect-timeout 2 --max-time 3 http://127.0.0.1:8000/api/v1/health/liveness >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
 
-      - name: Stop backend server
-        if: always()
-        run: |
-          if [ -f server.pid ]; then
-            kill $(cat server.pid) || true
+          if [ "$ready" -ne 1 ]; then
+            cat /tmp/pygbsentry-uvicorn.log
+            echo "Backend did not become ready before the 45-second wall-clock deadline"
+            exit 1
           fi
+
+          cd ..
+          # Bound the complete smoke suite; each endpoint also has an explicit request timeout.
+          timeout --signal=TERM --kill-after=5s 120s python -u scripts/smoke_test.py --host 127.0.0.1 --port 8000 --timeout 5 --request-timeout 5
 
   docker:
     needs: [lint, test, migration, frontend-test]

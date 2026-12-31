@@ -1,4 +1,5 @@
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy import event, text
 from app.core.config import settings
@@ -172,6 +173,15 @@ if is_sqlite:
     _db_file_path = db_uri.replace("sqlite+aiosql:///", "").replace("sqlite:///", "")
     if _db_file_path and not _db_file_path.startswith(":memory:"):
         _sqlite_integrity_check_and_repair(_db_file_path)
+
+# Async database connections are bound to the event loop that created them.
+# The test suite creates a process-wide engine but may execute tests on separate
+# event loops; NullPool prevents a connection from leaking across those loops.
+if str(settings.APP_ENV).lower() == "test" and not is_sqlite:
+    # NullPool does not accept QueuePool sizing/timeout options.
+    for _pool_option in ("pool_size", "max_overflow", "pool_timeout"):
+        engine_kwargs.pop(_pool_option, None)
+    engine_kwargs["poolclass"] = NullPool
 
 engine = create_async_engine(settings.SQLALCHEMY_DATABASE_URI, **engine_kwargs)
 
