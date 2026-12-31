@@ -141,7 +141,9 @@ async def test_local_capacity_eviction_never_removes_active_lock(monkeypatch):
     await backend.record_device_auth_failure("new-device")
 
     assert await backend.is_device_auth_locked("locked-device") is True
-    assert len(backend._device_auth_failures) == 2  # soft cap yields to active lock safety
+    assert "locked-device" not in backend._device_auth_failures
+    assert "new-device" not in backend._device_auth_failures
+    assert "locked-device" in backend._device_auth_locked
 
 
 @pytest.mark.asyncio
@@ -239,7 +241,7 @@ async def test_local_success_cleanup_does_not_clear_new_active_lock(monkeypatch)
     await backend.clear_device_auth_failures("late-success")
 
     assert await backend.is_device_auth_locked("late-success") is True
-    assert backend._device_auth_failures["late-success"] == [7000.0]
+    assert "late-success" not in backend._device_auth_failures
 
 
 @pytest.mark.asyncio
