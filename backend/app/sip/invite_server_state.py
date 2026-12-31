@@ -612,10 +612,7 @@ class InviteServerState:
 
                 transport_proto = (ctx.proto or "UDP").upper()
                 via_proto = "TLS" if transport_proto == "TLS" else transport_proto
-                bye.headers["Via"] = (
-                    f"SIP/2.0/{via_proto} {settings.SIP_DOMAIN}:{settings.SIP_PORT};"
-                    f"branch=z9hG4bK{secrets.token_hex(12)}"
-                )
+                bye.headers["Via"] = f"SIP/2.0/{via_proto} {settings.SIP_DOMAIN}:{settings.SIP_PORT};branch=z9hG4bK{secrets.token_hex(12)}"
                 record_routes = invite.get_header("Record-Route") or ""
                 if record_routes:
                     routes = re.findall(r"<[^>]+>(?:\s*;[^,]*)?|[^,]+", record_routes)
