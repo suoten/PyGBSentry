@@ -85,7 +85,7 @@ def tx_key_from_response(msg: SipMessage) -> str:
 def _extract_tag(header_value: str) -> str:
     if not header_value:
         return ""
-    match = re.search(r"(?:^|;)\\s*tag=([^;>\\s]+)", header_value, re.IGNORECASE)
+    match = re.search(r"(?:^|;)\s*tag=([^;>\s]+)", header_value, re.IGNORECASE)
     return match.group(1).strip() if match else ""
 
 
