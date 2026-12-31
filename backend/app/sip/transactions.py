@@ -267,6 +267,11 @@ class SipServerTransactionManager:
                 else:
                     transport.write(data)
                 return True
+            # A duplicate received while the original request is still being
+            # processed belongs to the existing server transaction. Absorb it
+            # rather than invoking the application handler a second time.
+            if tx.state == "Trying" and tx.last_response is None:
+                return True
             return False
 
     # INVITE事务状态机不完整 — 过期事务先设为Terminated再移除
