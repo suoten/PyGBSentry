@@ -41,7 +41,7 @@ def _replace_via_branch(via_value: str, new_branch: str) -> str:
 def _extract_cseq_parts(cseq_value: str) -> tuple[int, str]:
     if not cseq_value:
         return (0, "")
-    parts = [p for p in str(cseq_value).strip().split(" ") if p]
+    parts = str(cseq_value).split()
     if len(parts) < 2:
         return (0, "")
     try:
