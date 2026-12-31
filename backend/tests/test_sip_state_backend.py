@@ -215,3 +215,55 @@ class TestRedisAuthFailureCapacity:
             "pygbsentry:sip:auth_failure_index",
             "192.0.2.9",
         )
+
+
+class TestRedisAuthFailureLuaIntegration:
+    @pytest.mark.asyncio
+    async def test_real_redis_lua_enforces_capacity_and_cleans_index(self, monkeypatch):
+        import os
+        import uuid
+
+        redis_asyncio = pytest.importorskip("redis.asyncio")
+        from app.sip.state_backend_redis import RedisSipStateBackend
+
+        client = redis_asyncio.Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"), decode_responses=True)
+        try:
+            await client.ping()
+        except Exception:
+            await client.aclose()
+            pytest.skip("Redis service is unavailable")
+
+        prefix = f"pygbsentry:test:sip-auth-capacity:{uuid.uuid4().hex}"
+        backend = RedisSipStateBackend()
+        backend._auth_failure_prefix = f"{prefix}:ip:"
+        backend._auth_failure_index_key = f"{prefix}:index"
+        backend._auth_failure_ttl = 300
+        backend._auth_failure_max_size = 2
+        monkeypatch.setattr(backend, "_get_client", lambda: client)
+        monkeypatch.setattr("app.sip.state_backend_redis.time.time", lambda: 1000.0)
+
+        try:
+            assert await backend.record_auth_failure("192.0.2.1") == 1
+            assert await backend.record_auth_failure("192.0.2.2") == 1
+            assert await backend.record_auth_failure("192.0.2.3") == 1
+
+            tracked = await client.zrange(backend._auth_failure_index_key, 0, -1)
+            assert set(tracked) == {"192.0.2.2", "192.0.2.3"}
+            assert await client.exists(f"{backend._auth_failure_prefix}192.0.2.1") == 0
+            assert await client.zcard(f"{backend._auth_failure_prefix}192.0.2.2") == 1
+            assert await client.zcard(f"{backend._auth_failure_prefix}192.0.2.3") == 1
+
+            await backend.clear_auth_failure("192.0.2.3")
+            assert await client.zrange(backend._auth_failure_index_key, 0, -1) == ["192.0.2.2"]
+
+            stale_ip = "192.0.2.99"
+            await client.zadd(backend._auth_failure_index_key, {stale_ip: 699.0})
+            await client.zadd(f"{backend._auth_failure_prefix}{stale_ip}", {"old": 699.0})
+            assert await backend.cleanup_auth_failures() == 1
+            assert await client.exists(f"{backend._auth_failure_prefix}{stale_ip}") == 0
+            assert await client.zrange(backend._auth_failure_index_key, 0, -1) == ["192.0.2.2"]
+        finally:
+            keys = [key async for key in client.scan_iter(match=f"{prefix}:*")]
+            if keys:
+                await client.delete(*keys)
+            await client.aclose()
