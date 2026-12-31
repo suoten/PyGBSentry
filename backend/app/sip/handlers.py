@@ -3988,7 +3988,7 @@ async def handle_ack(message: SipMessage, addr: tuple, proto: str, transport):
             stats = await invite_server_state.get_stats(call_id)
             if stats:
                 _sip_debug_log("invite_ack_received", message, stats)
-            # W-01 confirm_transaction 未被调用 — 收到ACK后需将事务状态从 Accepted 推进到 Confirmed
+            # W-01 收到ACK后将原INVITE事务状态从 Accepted 推进到 Confirmed
             try:
                 from app.sip.transactions import server_tx_manager
 
