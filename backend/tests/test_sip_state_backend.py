@@ -342,6 +342,17 @@ class TestRedisDeviceAuthLockout:
             await client.zadd(first._device_auth_index_key, {stale_id: 0})
             await client.set(f"{first._device_auth_lock_prefix}{stale_id}", "1", ex=60)
             await client.zadd(f"{first._device_auth_failure_prefix}{stale_id}", {"old": 0})
+            # Both the write-path stale-index pruning and periodic cleanup must
+            # preserve a live lock even if its index score is already stale.
+            await first.record_device_auth_failure("cleanup-trigger")
+            assert await client.exists(f"{first._device_auth_lock_prefix}{stale_id}") == 1
+            assert await client.exists(f"{first._device_auth_failure_prefix}{stale_id}") == 0
+            refreshed_score = await client.zscore(first._device_auth_index_key, stale_id)
+            assert refreshed_score is not None
+            assert refreshed_score > time.time()
+
+            await client.zadd(first._device_auth_index_key, {stale_id: 0})
+            await client.zadd(f"{first._device_auth_failure_prefix}{stale_id}", {"old": 0})
             await first.cleanup_auth_failures()
             assert await client.exists(f"{first._device_auth_lock_prefix}{stale_id}") == 1
             assert await client.exists(f"{first._device_auth_failure_prefix}{stale_id}") == 0
