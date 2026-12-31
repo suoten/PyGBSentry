@@ -451,6 +451,22 @@ class DialogManager:
                 self._schedule_persist(self._snapshot_dialog(dialog))
                 return dialog.cseq
 
+    async def update_remote_target(self, call_id: str, from_tag: str, remote_target: str, to_tag: str = "") -> bool:
+        """Atomically update a confirmed dialog's remote target after a target-refresh response."""
+        target = str(remote_target or "").strip()
+        if not target:
+            return False
+        key = self._key(call_id, from_tag, to_tag)
+        async with self._global_lock:
+            dialog = self._dialogs.get(key)
+            if dialog is None or dialog.is_terminated():
+                return False
+            async with dialog._lock:
+                dialog.remote_target = target
+                dialog.updated_at = time.time()
+                self._schedule_persist(self._snapshot_dialog(dialog))
+                return True
+
     async def update_remote_seq(self, call_id: str, from_tag: str, remote_cseq: int, to_tag: str = "") -> bool:
         """更新远端 CSeq 并校验单调递增（RFC 3261 §12.2.2）。
 
