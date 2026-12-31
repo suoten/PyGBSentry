@@ -82,6 +82,72 @@ def tx_key_from_response(msg: SipMessage) -> str:
     return f"{call_id}|{seq}|{method}|{sent_by}|{branch}"
 
 
+def _extract_tag(header_value: str) -> str:
+    if not header_value:
+        return ""
+    match = re.search(r"(?:^|;)\\s*tag=([^;>\\s]+)", header_value, re.IGNORECASE)
+    return match.group(1).strip() if match else ""
+
+
+def ack_matches_invite(ack: SipMessage, invite: SipMessage, final_response: SipMessage | None) -> bool:
+    """Validate ACK against the INVITE using the SIP final-response class."""
+    if not ack or not invite or ack.method != "ACK" or invite.method != "INVITE":
+        return False
+    ack_call_id = ack.get_header("Call-ID") or ack.get_header("i") or ""
+    invite_call_id = invite.get_header("Call-ID") or invite.get_header("i") or ""
+    if not ack_call_id or ack_call_id != invite_call_id:
+        return False
+
+    ack_seq, ack_method = _extract_cseq_parts(ack.get_header("CSeq") or "")
+    invite_seq, invite_method = _extract_cseq_parts(invite.get_header("CSeq") or "")
+    if not ack_seq or ack_seq != invite_seq or ack_method != "ACK" or invite_method != "INVITE":
+        return False
+
+    if final_response is None:
+        return False
+    status = int(final_response.status_code or 0)
+    if not 200 <= status <= 699:
+        return False
+
+    ack_via = ack.get_header("Via") or ack.get_header("v") or ""
+    invite_via = invite.get_header("Via") or invite.get_header("v") or ""
+    ack_branch = _extract_via_branch(ack_via)
+    invite_branch = _extract_via_branch(invite_via)
+    ack_sent_by = _extract_via_sent_by(ack_via)
+    invite_sent_by = _extract_via_sent_by(invite_via)
+
+    if 200 <= status < 300:
+        # A 2xx ACK is a separate transaction and uses dialog identifiers.
+        ack_from_tag = _extract_tag(ack.get_header("From") or "")
+        invite_from_tag = _extract_tag(invite.get_header("From") or "")
+        ack_to_tag = _extract_tag(ack.get_header("To") or "")
+        response_to_tag = _extract_tag(final_response.get_header("To") or "")
+        return bool(
+            ack_from_tag
+            and ack_from_tag == invite_from_tag
+            and ack_to_tag
+            and ack_to_tag == response_to_tag
+        )
+
+    # A non-2xx ACK is part of the INVITE transaction and reuses its branch.
+    if ack_branch or invite_branch:
+        return bool(
+            ack_branch
+            and ack_branch == invite_branch
+            and ack_sent_by
+            and ack_sent_by == invite_sent_by
+        )
+    # RFC 2543 compatibility for legacy requests without a branch parameter.
+    return bool(
+        ack_sent_by
+        and ack_sent_by == invite_sent_by
+        and (ack.uri or "") == (invite.uri or "")
+        and _extract_tag(ack.get_header("From") or "")
+        == _extract_tag(invite.get_header("From") or "")
+    )
+
+
+
 def cancel_matches_invite(cancel: SipMessage, invite: SipMessage) -> bool:
     """Return whether a CANCEL belongs to the supplied INVITE transaction."""
     if not cancel or not invite or cancel.method != "CANCEL" or invite.method != "INVITE":
