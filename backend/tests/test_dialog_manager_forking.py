@@ -239,6 +239,7 @@ async def test_confirmed_dialog_persists_initial_cseq_contact_and_uac_route_set(
 
     assert dialog is not None
     assert dialog.cseq == 23
+    assert dialog.local_seq == 23
     assert dialog.remote_target == "sip:camera.example:5070;transport=tcp"
     assert dialog.route_set == [
         "<sip:edge-b.example;lr>",
