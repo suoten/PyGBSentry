@@ -3103,22 +3103,81 @@ class SipInvite:
             logger.warning(f"send_session_refresh_reinvite: failed to set Session-Expires header: {_se_hdr_err}")
         _attach_trace_header(req)
 
-        # 通过事务管理器发送 re-INVITE
+        # A refresh is successful only after a matching 2xx response. The
+        # client transaction manager sends/retransmits but deliberately does
+        # not await a final response.
+        response_event = asyncio.Event()
+        response_result = {"status_code": 0, "contact": ""}
+        cseq_token = f"{cseq} INVITE"
+
+        async def _refresh_response_handler(msg, response_addr, response_proto, response_transport):
+            if msg.get_header("Call-ID") != call_id:
+                return False
+            if (msg.get_header("CSeq") or "").split()[:2] != cseq_token.split():
+                return False
+            status = int(getattr(msg, "status_code", 0) or 0)
+            if status < 200:
+                return False
+            response_result["status_code"] = status
+            response_result["contact"] = msg.get_header("Contact") or msg.get_header("m") or ""
+            response_event.set()
+            return True
+
         tx_manager = _get_client_tx_manager()
+        self.sip_server.register_response_handler(_refresh_response_handler)
         try:
             if tx_manager:
                 await tx_manager.send_request(req, addr, proto, transport)
             else:
                 data = req.to_bytes()
-                # FIX: [2026-08-22 PN] 原调用 send_sip_bytes(transport, data, addr, proto)
-                # 参数顺序与签名 send_sip_bytes(proto, transport, addr, data) 颠倒，
-                # 导致 tx_manager=None 回退分支发送必然失败。
                 await send_sip_bytes(proto, transport, addr, data)
-            logger.debug(f"send_session_refresh_reinvite: sent re-INVITE call_id={call_id} cseq={cseq}")
+            timeout = max(1.0, float(settings.SIP_TRANSACTION_TIMEOUT_SECONDS))
+            await asyncio.wait_for(response_event.wait(), timeout=timeout)
+            status = response_result["status_code"]
+            if not 200 <= status < 300:
+                logger.warning(
+                    f"send_session_refresh_reinvite: peer rejected re-INVITE call_id={call_id} "
+                    f"cseq={cseq} status={status}"
+                )
+                return False
+
+            contact_target = _sip_name_addr_uri(response_result["contact"])
+            if contact_target:
+                updated = await dialog_manager.update_remote_target(
+                    call_id, from_tag, contact_target, to_tag
+                )
+                if not updated:
+                    logger.warning(
+                        f"send_session_refresh_reinvite: dialog disappeared while updating target "
+                        f"call_id={call_id} to_tag={to_tag}"
+                    )
+                    return False
+
+            # Keep the durable StreamSession sequence in step with the
+            # successful in-dialog request so a process restart cannot reuse it.
+            async with AsyncSessionLocal() as db:
+                result = await db.execute(
+                    select(StreamSession).where(StreamSession.call_id == call_id)
+                )
+                stream_session = result.scalars().first()
+                if stream_session and cseq > int(stream_session.cseq or 0):
+                    stream_session.cseq = cseq
+                    await db.commit()
+            logger.debug(
+                f"send_session_refresh_reinvite: received {status} for call_id={call_id} cseq={cseq}"
+            )
             return True
-        except Exception as e:
-            logger.warning(f"send_session_refresh_reinvite: failed to send re-INVITE call_id={call_id}: {e}")
+        except asyncio.TimeoutError:
+            logger.warning(
+                f"send_session_refresh_reinvite: timed out waiting for re-INVITE response "
+                f"call_id={call_id} cseq={cseq}"
+            )
             return False
+        except Exception as e:
+            logger.warning(f"send_session_refresh_reinvite: failed call_id={call_id} cseq={cseq}: {e}")
+            return False
+        finally:
+            self.sip_server.unregister_response_handler(_refresh_response_handler)
 
 
 # Singleton
