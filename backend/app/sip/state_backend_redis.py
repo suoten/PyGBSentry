@@ -531,7 +531,7 @@ class RedisSipStateBackend:
             return 0
         client = self._get_client()
         if not client:
-            return 0
+            raise RuntimeError("Redis is unavailable while recording source-IP auth failure")
         key = f"{self._auth_failure_prefix}{key_ip}"
         now = time.time()
         member = f"{now}:{uuid.uuid4().hex[:8]}"
@@ -554,7 +554,7 @@ class RedisSipStateBackend:
             )
         except Exception as e:
             logger.warning(f"RedisSipStateBackend.record_auth_failure error: {e}")
-            return 0
+            raise RuntimeError("Redis source-IP auth failure tracking is unavailable") from e
 
     async def clear_auth_failure(self, ip: str) -> None:
         """清除指定 IP 的鉴权失败记录。"""
