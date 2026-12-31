@@ -125,7 +125,7 @@ def _sip_name_addr_uri(value: str) -> str:
     match = re.search(r"<\\s*([^>]+?)\\s*>", raw)
     if match:
         return match.group(1).strip()
-    return raw.split(";", 1)[0].strip()
+    return re.split(r";(?=(?:expires|q)\\s*=)", raw, maxsplit=1, flags=re.IGNORECASE)[0].strip()
 
 
 def _uac_route_set(record_route: str) -> list[str]:
