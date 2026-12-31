@@ -189,3 +189,35 @@ async def test_redis_restore_does_not_revive_stale_early_alias_after_all_forks_t
 
     assert await manager.find_by_call_id("terminated-call") == []
     assert await manager.get_dialog("terminated-call", "local-tag") is None
+
+
+@pytest.mark.asyncio
+async def test_local_cseq_allocation_is_monotonic_and_scoped_to_each_fork():
+    manager = DialogManager()
+    await manager.create_dialog("fork-local-cseq", "local-tag", cseq=42)
+    await manager.confirm_dialog("fork-local-cseq", "local-tag", "remote-a", cseq=42)
+    await manager.confirm_dialog("fork-local-cseq", "local-tag", "remote-b", cseq=42)
+
+    first = await manager.next_cseq("fork-local-cseq", "local-tag", "remote-a")
+    second = await manager.next_cseq("fork-local-cseq", "local-tag", "remote-a")
+    other = await manager.next_cseq("fork-local-cseq", "local-tag", "remote-b")
+
+    assert first == 43
+    assert second == 44
+    assert other == 43
+
+
+@pytest.mark.asyncio
+async def test_local_cseq_allocation_advances_above_database_session_sequence():
+    manager = DialogManager()
+    await manager.create_dialog("fork-cseq-minimum", "local-tag", cseq=5)
+    await manager.confirm_dialog("fork-cseq-minimum", "local-tag", "remote-a", cseq=5)
+
+    next_value = await manager.next_cseq(
+        "fork-cseq-minimum", "local-tag", "remote-a", minimum=19
+    )
+
+    dialog = await manager.get_dialog("fork-cseq-minimum", "local-tag", "remote-a")
+    assert next_value == 20
+    assert dialog.cseq == 20
+    assert dialog.local_seq == 20
