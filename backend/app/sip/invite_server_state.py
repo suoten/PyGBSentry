@@ -609,18 +609,19 @@ class InviteServerState:
             bye.headers["To"] = remote_from
             bye.headers["Call-ID"] = call_id_header
             try:
+                invite_cseq = int((invite.get_header("CSeq") or "").split()[0])
+            except (ValueError, IndexError):
+                logger.warning(f"invite_server_state: invalid INVITE CSeq for call_id={call_id}")
+                return
+            minimum_bye_cseq = invite_cseq + 1
+            try:
                 from app.sip.dialog_manager import dialog_manager
 
-                cseq_num = await dialog_manager.next_cseq(call_id_header, remote_tag.group(1))
+                dialog_cseq = await dialog_manager.next_cseq(call_id_header, remote_tag.group(1))
             except Exception as cseq_err:
                 logger.debug(f"invite_server_state: dialog CSeq lookup failed: {cseq_err}")
-                cseq_num = None
-            if cseq_num is None:
-                try:
-                    cseq_num = int((invite.get_header("CSeq") or "").split()[0]) + 1
-                except (ValueError, IndexError):
-                    logger.warning(f"invite_server_state: invalid INVITE CSeq for call_id={call_id}")
-                    return
+                dialog_cseq = None
+            cseq_num = max(minimum_bye_cseq, dialog_cseq or minimum_bye_cseq)
             bye.headers["CSeq"] = f"{cseq_num} BYE"
 
             transport_proto = (proto or "UDP").upper()
