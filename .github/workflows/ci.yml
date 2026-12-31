@@ -256,19 +256,76 @@ jobs:
           pip install alembic asyncpg
 
       - name: Apply migrations (upgrade head)
-        continue-on-error: true  # FIX: PG 迁移链路存量问题待排查，降咨询不阻断
         env:
-          DATABASE_URL: postgresql+asyncpg://postgres:test@localhost:5432/test_db
+          DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test
           SECRET_KEY: test-secret-key-for-ci
           MEDIA_SERVER_SECRET: test-media-secret
           APP_ENV: test
         run: |
           alembic upgrade head
 
+      - name: Verify parent platform auth username migration
+        env:
+          DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test
+        run: |
+          python - <<'PY'
+          import asyncio
+          import asyncpg
+
+          async def main():
+              connection = await asyncpg.connect(
+                  "postgresql://postgres:test@localhost:5432/test_db"
+              )
+              try:
+                  exists = await connection.fetchval(
+                      "SELECT EXISTS ("
+                      "SELECT 1 FROM information_schema.columns "
+                      "WHERE table_schema = 'public' "
+                      "AND table_name = 'parent_platforms' "
+                      "AND column_name = 'auth_username'"
+                      ")"
+                  )
+                  assert exists, "parent_platforms.auth_username migration is missing"
+              finally:
+                  await connection.close()
+
+          asyncio.run(main())
+          PY
+
       - name: Rollback last migration (downgrade -1)
         continue-on-error: true  # FIX: 部分存量迁移无 downgrade 实现，PG 链路待排查，降咨询
         env:
-          DATABASE_URL: postgresql+asyncpg://postgres:test@localhost:5432/test_db
+          DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test
           SECRET_KEY: test-secret-key-for-ci
           MEDIA_SERVER_SECRET: test-media-secret
           APP_ENV: test
@@ -278,7 +335,17 @@ jobs:
       - name: Re-apply migrations (upgrade head)
         continue-on-error: true  # FIX: 依赖上一步 downgrade 结果，随之降咨询
         env:
-          DATABASE_URL: postgresql+asyncpg://postgres:test@localhost:5432/test_db
+          DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test
           SECRET_KEY: test-secret-key-for-ci
           MEDIA_SERVER_SECRET: test-media-secret
           APP_ENV: test
