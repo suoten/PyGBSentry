@@ -208,7 +208,7 @@ async def test_digest_replay_rejects_reused_nonce_count_by_default(monkeypatch, 
 
 @pytest.mark.asyncio
 async def test_relaxed_mode_only_bypasses_confirmed_nonce_count_replay(monkeypatch, replay_settings):
-    monkeypatch.setattr(handlers, "SIP_AUTH_RELAXED", True)
+    monkeypatch.setattr(handlers.settings, "SIP_AUTH_RELAXED", True)
     backend = _ReplayBackend(result=False)
     monkeypatch.setattr(handlers, "get_sip_state_backend", lambda: backend)
 
