@@ -603,7 +603,7 @@ class InviteServerState:
             if ctx is None:
                 return None
             return {
-                "call_id": call_id,
+                "call_id": getattr(ctx.message, "call_id", "") or ctx.message.get_header("Call-ID") or "",
                 "acked": ctx.acked,
                 "cancelled": ctx.cancelled,
                 "final_response_sent": ctx.final_response is not None,
