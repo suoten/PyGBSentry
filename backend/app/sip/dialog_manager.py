@@ -455,12 +455,12 @@ class DialogManager:
                     self._schedule_persist(self._snapshot_dialog(dialog))
                 return True
 
-    async def update_session_data(self, call_id: str, from_tag: str, data: dict) -> None:
+    async def update_session_data(self, call_id: str, from_tag: str, data: dict, to_tag: str = "") -> None:
         """Update session data."""
         # 持有_global_lock的同时获取dialog._lock，消除竞态窗口
-        key = self._key(call_id, from_tag)
+        key = self._key(call_id, from_tag, to_tag)
         async with self._global_lock:
-            dialog = self._dialogs.get(key)
+            dialog = self._dialogs.get(key) or (self._dialogs.get(self._key(call_id, from_tag)) if not to_tag else None)
             if not dialog:
                 return
             async with dialog._lock:
