@@ -398,9 +398,9 @@ async def _validate_digest_replay(auth_params: dict, fallback_user: str) -> tupl
     return True, ""
 
 
-async def send_response(transport, proto: str, addr: tuple, response: SipMessage):
+async def send_response(transport, proto: str, addr: tuple, response: SipMessage) -> bool:
     if transport is None or getattr(transport, "is_closing", lambda: False)():
-        return
+        return False
     _bg_create_task(plugin_manager.emit(HOOK_ON_SIP_SEND, response, addr, proto))
     try:
         from app.sip.server import sip_server
@@ -446,6 +446,9 @@ async def send_response(transport, proto: str, addr: tuple, response: SipMessage
         await send_sip_bytes(proto, transport, dest_addr, data)
     elif proto == "TCP":
         await send_sip_bytes(proto, transport, addr, data, await_drain=_is_critical)
+    else:
+        return False
+    return True
 
 
 async def _schedule_device_catalog_retry(device_id: str, transport_info: tuple) -> None:
@@ -3455,17 +3458,22 @@ async def handle_invite_request(message: SipMessage, addr: tuple, proto: str, tr
         session.add(cascade_session)
         await session.commit()
 
-        # R-02 ctx_check为None时也改发487，防止对已丢失上下文的INVITE发送200OK
-        async with invite_server_state._lock:
-            ctx_check = invite_server_state._items.get(invite_state_key)
-            if ctx_check is None or ctx_check.cancelled:
-                # CANCEL在异步操作期间到达或上下文已丢失，改发487而非200 OK
+        # Atomically choose 200 or 487 against a concurrent CANCEL. The winning
+        # final response is reserved in the context before it is put on the wire.
+        claimed = await invite_server_state.claim_final_response(invite_state_key, resp)
+        if not claimed and int(getattr(resp, "status_code", 0) or 0) == 200:
+            if await invite_server_state.is_cancelled(invite_state_key):
                 resp = create_response(message, 487, "Request Terminated", received_addr=addr)
+                claimed = await invite_server_state.claim_final_response(invite_state_key, resp)
+        if not claimed:
+            logger.debug(f"INVITE final response already claimed or context gone: {call_id}")
+            return
 
-        await send_response(transport, proto, addr, resp)
-        if int(getattr(resp, "status_code", 0) or 0) == 200:
-            await invite_server_state.start_2xx_retransmit(invite_state_key, resp)
-        elif int(getattr(resp, "status_code", 0) or 0) == 487:
+        sent = await send_response(transport, proto, addr, resp)
+        if not sent:
+            await invite_server_state.pop(invite_state_key)
+            return
+        if int(getattr(resp, "status_code", 0) or 0) in (200, 487):
             await invite_server_state.start_2xx_retransmit(invite_state_key, resp)
         else:
             await invite_server_state.pop(invite_state_key)
