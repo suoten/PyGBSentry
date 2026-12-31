@@ -190,6 +190,7 @@ class DialogManager:
         try:
             cursor = 0
             restored = 0
+            terminated_fork_groups: set[str] = set()
             while True:
                 cursor, keys = await r.scan(cursor, match="gb:sip:dialog:*", count=200)
                 for key in keys:
@@ -211,8 +212,11 @@ class DialogManager:
                         state = DialogState(state_str)
                     except ValueError:
                         state = DialogState.EARLY
-                    # Skip terminated dialogs during restore
+                    # Skip terminated dialogs during restore, but remember
+                    # terminated fork groups so stale early snapshots cannot revive them.
                     if state == DialogState.TERMINATED:
+                        if data.get("to_tag"):
+                            terminated_fork_groups.add(self._key(call_id, from_tag))
                         await r.delete(key)
                         continue
                     dialog_key = self._key(call_id, from_tag, data.get("to_tag", ""))
@@ -247,13 +251,15 @@ class DialogManager:
                 if dialog.to_tag:
                     early_key = self._key(dialog.call_id, dialog.from_tag)
                     forks_by_early_key.setdefault(early_key, []).append(dialog)
-            for early_key, forks in forks_by_early_key.items():
+            all_fork_groups = set(forks_by_early_key) | terminated_fork_groups
+            for early_key in all_fork_groups:
+                forks = forks_by_early_key.get(early_key, [])
                 active_forks = [
                     dialog for dialog in forks if dialog.is_confirmed() and not dialog.is_terminated()
                 ]
                 if active_forks:
                     self._dialogs[early_key] = active_forks[0]
-                else:
+                elif early_key in terminated_fork_groups:
                     # A stale pre-confirmation snapshot must not resurrect a
                     # call after every persisted fork has been terminated.
                     self._dialogs.pop(early_key, None)
