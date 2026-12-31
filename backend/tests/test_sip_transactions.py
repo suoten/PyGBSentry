@@ -132,3 +132,36 @@ def test_transaction_keys_distinguish_different_via_sent_by_values():
     second.headers["CSeq"] = "1 REGISTER"
 
     assert tx_key_from_request(first) != tx_key_from_request(second)
+
+@pytest.mark.asyncio
+async def test_2xx_ack_confirms_original_invite_server_transaction():
+    from app.sip.transactions import tx_key_from_request
+
+    manager = SipServerTransactionManager()
+    invite = SipMessage()
+    invite.method = "INVITE"
+    invite.headers["Via"] = "SIP/2.0/UDP 192.0.2.30:5060;branch=z9hG4bK-invite"
+    invite.headers["Call-ID"] = "invite-ack-call"
+    invite.headers["CSeq"] = "42 INVITE"
+
+    tx, is_new = await manager.get_or_create(invite)
+    assert is_new is True
+
+    response = SipMessage()
+    response.status_code = 200
+    response.headers["Via"] = invite.get_header("Via")
+    response.headers["Call-ID"] = invite.get_header("Call-ID")
+    response.headers["CSeq"] = invite.get_header("CSeq")
+    await manager.update_state(tx.key, response)
+    assert tx.state == "Accepted"
+
+    ack = SipMessage()
+    ack.method = "ACK"
+    ack.headers["Via"] = "SIP/2.0/UDP 192.0.2.30:5060;branch=z9hG4bK-ack"
+    ack.headers["Call-ID"] = invite.get_header("Call-ID")
+    ack.headers["CSeq"] = invite.get_header("CSeq")
+
+    # 2xx ACK is a separate transaction; use the saved INVITE request key.
+    assert tx_key_from_request(ack) != tx.key
+    await manager.confirm_transaction(tx_key_from_request(invite))
+    assert tx.state == "Confirmed"
