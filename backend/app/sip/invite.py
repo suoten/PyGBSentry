@@ -1599,12 +1599,24 @@ class SipInvite:
                     from_tag_val = ft_match.group(1).strip() if ft_match else ""
                     to_tag_val = result_container.get("to_tag", "")
                     if from_tag_val:
-                        fire_and_forget(dialog_manager.create_dialog(call_id, from_tag_val, session_data={"cascade": True}))
+                        await dialog_manager.create_dialog(
+                            call_id,
+                            from_tag_val,
+                            cseq=_invite_cseq,
+                            session_data={"cascade": True},
+                        )
                         if to_tag_val:
-                            # GB28181协议 — 级联场景传递Record-Route头到dialog
+                            # Persist the exact fork and initial local CSeq before
+                            # exposing the successful response to the caller.
                             _cascade_rr = msg.get_header("Record-Route") if hasattr(msg, "get_header") else None
                             _cascade_route_set = [_cascade_rr] if _cascade_rr else None
-                            fire_and_forget(dialog_manager.confirm_dialog(call_id, from_tag_val, to_tag_val, route_set=_cascade_route_set))
+                            await dialog_manager.confirm_dialog(
+                                call_id,
+                                from_tag_val,
+                                to_tag_val,
+                                cseq=_invite_cseq,
+                                route_set=_cascade_route_set,
+                            )
                 except Exception as dlg_err:
                     logger.warning(f"Cascade INVITE dialog registration failed: {dlg_err}")
                 event.set()
@@ -1829,6 +1841,7 @@ class SipInvite:
                 from_tag=tag,
                 ssrc=ssrc,
                 protocol="UDP",
+                cseq=_invite_cseq2,
             )
             async with AsyncSessionLocal() as session:
                 session.add(stream_session)
@@ -1857,7 +1870,7 @@ class SipInvite:
         await dialog_manager.create_dialog(
             call_id,
             tag,
-            cseq=1,
+            cseq=_invite_cseq2,
             session_data={
                 "asset_id": asset_id,
                 "resource_id": resource_id,
