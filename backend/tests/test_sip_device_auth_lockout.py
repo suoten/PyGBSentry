@@ -63,3 +63,62 @@ async def test_handler_keeps_unknown_device_unlocked_without_backend_lookup(monk
     monkeypatch.setattr(handlers, "get_sip_state_backend", unexpected_backend_lookup)
 
     assert await handlers._check_device_auth_locked("") is False
+
+
+@pytest.mark.asyncio
+async def test_redis_failure_recording_raises_when_eval_fails(monkeypatch):
+    from app.sip.state_backend_redis import RedisSipStateBackend
+
+    class BrokenRedis:
+        async def eval(self, *args):
+            raise ConnectionError("redis disconnected")
+
+    backend = RedisSipStateBackend()
+    monkeypatch.setattr(backend, "_get_client", lambda: BrokenRedis())
+
+    with pytest.raises(RuntimeError, match="failure tracking is unavailable"):
+        await backend.record_device_auth_failure("34020000002000000001")
+
+
+@pytest.mark.asyncio
+async def test_local_lockout_expiry_clears_failure_window(monkeypatch):
+    from app.sip import state_backend
+
+    backend = state_backend.LocalSipStateBackend()
+    backend._device_auth_max_attempts = 3
+    backend._device_auth_window = 60
+    backend._device_auth_lock_duration = 30
+    backend._device_auth_max_size = 100
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(state_backend.time, "monotonic", lambda: clock["now"])
+
+    assert await backend.record_device_auth_failure("device-1") == 1
+    assert await backend.record_device_auth_failure("device-1") == 2
+    assert await backend.is_device_auth_locked("device-1") is False
+
+    assert await backend.record_device_auth_failure("device-1") == 3
+    assert await backend.is_device_auth_locked("device-1") is True
+
+    clock["now"] += 31
+    assert await backend.is_device_auth_locked("device-1") is False
+    assert await backend.record_device_auth_failure("device-1") == 1
+    assert await backend.is_device_auth_locked("device-1") is False
+
+
+@pytest.mark.asyncio
+async def test_local_lockout_threshold_is_atomic_under_concurrency(monkeypatch):
+    from app.sip import state_backend
+
+    backend = state_backend.LocalSipStateBackend()
+    backend._device_auth_max_attempts = 5
+    backend._device_auth_window = 60
+    backend._device_auth_lock_duration = 30
+    backend._device_auth_max_size = 100
+    monkeypatch.setattr(state_backend.time, "monotonic", lambda: 2000.0)
+
+    counts = await __import__("asyncio").gather(
+        *(backend.record_device_auth_failure("device-concurrent") for _ in range(12))
+    )
+
+    assert max(counts) == 5
+    assert await backend.is_device_auth_locked("device-concurrent") is True
