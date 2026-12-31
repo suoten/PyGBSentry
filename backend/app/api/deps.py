@@ -369,7 +369,10 @@ async def _enforce_api_key_scope(
             f"required={required}; scopes={','.join(scopes)}"
         ),
     )
-    raise HTTPException(status_code=403, detail="API key scope does not grant this permission")
+    raise HTTPException(
+        status_code=403,
+        detail="API key scope does not grant this permission",
+    )
 
 
 async def get_current_active_superuser(
