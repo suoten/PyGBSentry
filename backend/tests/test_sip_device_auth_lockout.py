@@ -98,6 +98,9 @@ async def test_local_lockout_expiry_clears_failure_window(monkeypatch):
 
     assert await backend.record_device_auth_failure("device-1") == 3
     assert await backend.is_device_auth_locked("device-1") is True
+    # Once locked, the lock key is the source of truth; no rolling failure
+    # window should remain to cause an immediate relock after expiry.
+    assert "device-1" not in backend._device_auth_failures
 
     clock["now"] += 31
     assert await backend.is_device_auth_locked("device-1") is False
