@@ -221,3 +221,26 @@ async def test_local_cseq_allocation_advances_above_database_session_sequence():
     assert next_value == 20
     assert dialog.cseq == 20
     assert dialog.local_seq == 20
+
+
+@pytest.mark.asyncio
+async def test_confirmed_dialog_persists_initial_cseq_contact_and_uac_route_set():
+    manager = DialogManager()
+    await manager.create_dialog("fork-route-state", "local-tag", cseq=23)
+
+    dialog = await manager.confirm_dialog(
+        "fork-route-state",
+        "local-tag",
+        "remote-a",
+        cseq=23,
+        remote_target="sip:camera.example:5070;transport=tcp",
+        route_set=["<sip:edge-b.example;lr>", "<sip:edge-a.example;lr>"],
+    )
+
+    assert dialog is not None
+    assert dialog.cseq == 23
+    assert dialog.remote_target == "sip:camera.example:5070;transport=tcp"
+    assert dialog.route_set == [
+        "<sip:edge-b.example;lr>",
+        "<sip:edge-a.example;lr>",
+    ]
