@@ -1824,6 +1824,13 @@ async def handle_register(message: SipMessage, addr: tuple, proto: str, transpor
                 if hasattr(backend, "check_register_renewal"):
                     is_renewal = await backend.check_register_renewal(gb_id, register_call_id)
                     if is_renewal:
+                        # Refresh the renewal identity TTL on every successful
+                        # renewal; otherwise a long-lived registration expires
+                        # from the fast-path cache based on its first REGISTER.
+                        if hasattr(backend, "record_register_call_id"):
+                            await backend.record_register_call_id(
+                                gb_id, register_call_id, ttl=expires_int + 60
+                            )
                         if platform and platform.enable:
                             try:
                                 async with AsyncSessionLocal() as renew_session:
