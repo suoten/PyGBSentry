@@ -239,7 +239,9 @@ class SipServerTransactionManager:
                 if tx.state == "Confirmed":
                     return
                 if is_invite and 200 <= status <= 299:
-                    tx.state = "Accepted"
+                    if tx.state != "Accepted":
+                        tx.state = "Accepted"
+                        self._start_timer_l_locked(key)
                 else:
                     tx.state = "Completed"
                     # W-01 Non-INVITE server transaction Timer J — RFC 3261 Section 17.2.2
@@ -282,6 +284,39 @@ class SipServerTransactionManager:
         """Public API: start Timer J with lock protection."""
         async with self._lock:
             self._start_timer_j_locked(key, timeout)
+
+    def _start_timer_l_locked(self, key: str, timeout: float | None = None):
+        """Start Timer L for an INVITE 2xx server transaction; caller holds lock."""
+        if timeout is None:
+            timeout = 64 * settings.SIP_TRANSACTION_T1_SECONDS
+        tx = self._tx.get(key)
+        if not tx:
+            return
+        loop = asyncio.get_running_loop()
+
+        def _on_timer_l():
+            async def _async_on_timer_l():
+                async with self._lock:
+                    tx_l = self._tx.get(key)
+                    if tx_l and tx_l.state == "Accepted":
+                        tx_l.state = "Terminated"
+                        self._tx.pop(key, None)
+                        if tx_l.timers:
+                            for timer in tx_l.timers:
+                                timer.cancel()
+                        logger.debug(f"[TimerL] INVITE 2xx transaction terminated: key={key}")
+
+            fire_and_forget(_async_on_timer_l())
+
+        handle = loop.call_later(timeout, _on_timer_l)
+        if tx.timers is None:
+            tx.timers = []
+        tx.timers.append(handle)
+
+    async def start_timer_l(self, key: str, timeout: float | None = None):
+        """Public API for Timer L with lock protection."""
+        async with self._lock:
+            self._start_timer_l_locked(key, timeout)
 
     # GB7 服务端INVITE事务Timer G/H/I — RFC 3261 Section 17.2.1
     # 注意: invite_server_state.py 已通过 InviteServerState.start_2xx_retransmit() 实现了
