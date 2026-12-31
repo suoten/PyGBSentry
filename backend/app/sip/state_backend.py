@@ -19,66 +19,6 @@ class SipStateBackend(Protocol):
     async def is_device_auth_locked(self, gb_id: str) -> bool: ...
     async def clear_device_auth_failures(self, gb_id: str) -> None: ...
     async def cleanup_auth_failures(self) -> int: ...
-    async def record_device_auth_failure(self, gb_id: str) -> int:
-        """Record a known device's digest failure and apply its sliding-window lockout."""
-        key = str(gb_id or "").strip()
-        if not key:
-            return 0
-        now = time.monotonic()
-        async with self._device_auth_lock:
-            locked_until = self._device_auth_locked.get(key)
-            if locked_until is not None:
-                if now < locked_until:
-                    return self._device_auth_max_attempts
-                # Clear the old window when a lock expires so the next failure
-                # does not immediately lock the device again.
-                self._device_auth_locked.pop(key, None)
-                self._device_auth_failures.pop(key, None)
-
-            failures = [stamp for stamp in self._device_auth_failures.get(key, []) if now - stamp < self._device_auth_window]
-            failures.append(now)
-            self._device_auth_failures[key] = failures
-            if len(failures) >= self._device_auth_max_attempts:
-                self._device_auth_locked[key] = now + self._device_auth_lock_duration
-
-            if len(self._device_auth_failures) > self._device_auth_max_size:
-                candidates = sorted(
-                    (
-                        (device_id, stamps[0] if stamps else now)
-                        for device_id, stamps in self._device_auth_failures.items()
-                        if device_id != key
-                    ),
-                    key=lambda item: item[1],
-                )
-                excess = len(self._device_auth_failures) - self._device_auth_max_size
-                for device_id, _ in candidates[:excess]:
-                    self._device_auth_failures.pop(device_id, None)
-                    self._device_auth_locked.pop(device_id, None)
-            return len(failures)
-
-    async def is_device_auth_locked(self, gb_id: str) -> bool:
-        key = str(gb_id or "").strip()
-        if not key:
-            return False
-        now = time.monotonic()
-        async with self._device_auth_lock:
-            locked_until = self._device_auth_locked.get(key)
-            if locked_until is None:
-                return False
-            if now >= locked_until:
-                self._device_auth_locked.pop(key, None)
-                self._device_auth_failures.pop(key, None)
-                return False
-            return True
-
-    async def clear_device_auth_failures(self, gb_id: str) -> None:
-        key = str(gb_id or "").strip()
-        if not key:
-            return
-        async with self._device_auth_lock:
-            self._device_auth_failures.pop(key, None)
-            self._device_auth_locked.pop(key, None)
-
     async def check_register_renewal(self, gb_id: str, call_id: str) -> bool: ...
     async def record_register_call_id(self, gb_id: str, call_id: str, ttl: int = 3660) -> None: ...
 
@@ -274,6 +214,66 @@ class LocalSipStateBackend:
             for k in expired_keys + empty_keys:
                 self._auth_failure_tracker.pop(k, None)
             return len(expired_keys) + len(empty_keys)
+
+    async def record_device_auth_failure(self, gb_id: str) -> int:
+        """Record a known device's digest failure and apply its sliding-window lockout."""
+        key = str(gb_id or "").strip()
+        if not key:
+            return 0
+        now = time.monotonic()
+        async with self._device_auth_lock:
+            locked_until = self._device_auth_locked.get(key)
+            if locked_until is not None:
+                if now < locked_until:
+                    return self._device_auth_max_attempts
+                # Clear the old window when a lock expires so the next failure
+                # does not immediately lock the device again.
+                self._device_auth_locked.pop(key, None)
+                self._device_auth_failures.pop(key, None)
+
+            failures = [stamp for stamp in self._device_auth_failures.get(key, []) if now - stamp < self._device_auth_window]
+            failures.append(now)
+            self._device_auth_failures[key] = failures
+            if len(failures) >= self._device_auth_max_attempts:
+                self._device_auth_locked[key] = now + self._device_auth_lock_duration
+
+            if len(self._device_auth_failures) > self._device_auth_max_size:
+                candidates = sorted(
+                    (
+                        (device_id, stamps[0] if stamps else now)
+                        for device_id, stamps in self._device_auth_failures.items()
+                        if device_id != key
+                    ),
+                    key=lambda item: item[1],
+                )
+                excess = len(self._device_auth_failures) - self._device_auth_max_size
+                for device_id, _ in candidates[:excess]:
+                    self._device_auth_failures.pop(device_id, None)
+                    self._device_auth_locked.pop(device_id, None)
+            return len(failures)
+
+    async def is_device_auth_locked(self, gb_id: str) -> bool:
+        key = str(gb_id or "").strip()
+        if not key:
+            return False
+        now = time.monotonic()
+        async with self._device_auth_lock:
+            locked_until = self._device_auth_locked.get(key)
+            if locked_until is None:
+                return False
+            if now >= locked_until:
+                self._device_auth_locked.pop(key, None)
+                self._device_auth_failures.pop(key, None)
+                return False
+            return True
+
+    async def clear_device_auth_failures(self, gb_id: str) -> None:
+        key = str(gb_id or "").strip()
+        if not key:
+            return
+        async with self._device_auth_lock:
+            self._device_auth_failures.pop(key, None)
+            self._device_auth_locked.pop(key, None)
 
     async def check_register_renewal(self, gb_id: str, call_id: str) -> bool:
         # P2-fix [2026-07-17]: 加锁保护 _register_call_ids 读取，与 record_register_call_id 写入互斥
