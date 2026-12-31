@@ -38,6 +38,27 @@ class TestLocalSipStateBackend:
         assert allowed is True
 
 
+class TestLocalRegisterCallIdExpiry:
+    @pytest.mark.asyncio
+    async def test_register_renewal_expires_at_configured_ttl(self, monkeypatch):
+        from app.sip.state_backend import LocalSipStateBackend
+
+        now = [100.0]
+        monkeypatch.setattr("app.sip.state_backend.time.time", lambda: now[0])
+        backend = LocalSipStateBackend()
+
+        await backend.record_register_call_id("device-ttl", "call-ttl", ttl=30)
+        assert await backend.check_register_renewal("device-ttl", "call-ttl") is True
+
+        now[0] = 129.999
+        assert await backend.check_register_renewal("device-ttl", "call-ttl") is True
+
+        now[0] = 130.0
+        assert await backend.check_register_renewal("device-ttl", "call-ttl") is False
+        assert "device-ttl" not in backend._register_call_ids
+        assert "device-ttl" not in backend._register_call_ids_ts
+
+
 class TestSipStateBackendFactory:
     def test_get_local_backend(self, monkeypatch):
         from app.sip.state_backend import get_sip_state_backend, LocalSipStateBackend
