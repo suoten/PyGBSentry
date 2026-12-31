@@ -104,10 +104,13 @@ async def create_api_key(
         )
         raise HTTPException(status_code=400, detail="name is required")
     user_id = (payload.user_id or "").strip() or current_user.id
-    tenant_id = (payload.tenant_id or "").strip() or current_user.tenant_id
-    if (user_id != current_user.id or tenant_id != current_user.tenant_id) and not (
-        current_user.is_superuser or (current_user.role or "").lower() in {"owner", "admin"}
-    ):
+    current_tenant_id = (current_user.tenant_id or "default").strip() or "default"
+    tenant_id = (payload.tenant_id or current_tenant_id).strip() or "default"
+    is_tenant_admin = (current_user.role or "").lower() in {"owner", "admin"}
+
+    # Tenant administrators may issue keys for users inside their own tenant,
+    # but cannot select another tenant. Only a superuser may cross tenant scope.
+    if not current_user.is_superuser and tenant_id != current_tenant_id:
         await safe_auth_audit(
             db,
             module="users",
@@ -115,10 +118,48 @@ async def create_api_key(
             source="api_key",
             operator=current_user.username or "unknown",
             result="failed",
-            tenant_id=_audit_tid(current_user),
+            tenant_id=current_tenant_id,
+            status_code=403,
+            detail="tenant_scope_denied",
+            extra_summary=f"subject_user_id={user_id}; requested_tenant_id={tenant_id}",
+        )
+        raise HTTPException(status_code=403, detail="Permission denied")
+
+    if user_id != current_user.id and not (current_user.is_superuser or is_tenant_admin):
+        await safe_auth_audit(
+            db,
+            module="users",
+            action="api_key_create",
+            source="api_key",
+            operator=current_user.username or "unknown",
+            result="failed",
+            tenant_id=current_tenant_id,
             status_code=403,
             detail="permission_denied",
             extra_summary=f"subject_user_id={user_id}; tenant_id={tenant_id}",
+        )
+        raise HTTPException(status_code=403, detail="Permission denied")
+
+    target_result = await db.execute(select(User).where(User.id == user_id))
+    target_user = target_result.scalars().first()
+    if target_user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    target_tenant_id = (target_user.tenant_id or "default").strip() or "default"
+    if target_tenant_id != tenant_id:
+        await safe_auth_audit(
+            db,
+            module="users",
+            action="api_key_create",
+            source="api_key",
+            operator=current_user.username or "unknown",
+            result="failed",
+            tenant_id=current_tenant_id,
+            status_code=403,
+            detail="subject_tenant_mismatch",
+            extra_summary=(
+                f"subject_user_id={user_id}; subject_tenant_id={target_tenant_id}; "
+                f"requested_tenant_id={tenant_id}"
+            ),
         )
         raise HTTPException(status_code=403, detail="Permission denied")
 
@@ -211,7 +252,9 @@ async def revoke_api_key(
             extra_summary=f"key_id={key_id}",
         )
         raise HTTPException(status_code=404, detail="API key not found")
-    if record.tenant_id != current_user.tenant_id:
+    record_tenant_id = (record.tenant_id or "default").strip() or "default"
+    current_tenant_id = (current_user.tenant_id or "default").strip() or "default"
+    if record_tenant_id != current_tenant_id and not current_user.is_superuser:
         await safe_auth_audit(
             db,
             module="users",
