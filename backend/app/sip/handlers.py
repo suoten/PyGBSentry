@@ -802,7 +802,7 @@ def _sanitize_preview_text(text: str) -> str:
 
 def _sanitize_trace_id(value: str) -> str:
     """Keep untrusted SIP identifiers safe and bounded for log output."""
-    return re.sub(r"[\\x00-\\x1f\\x7f]+", "_", value or "").strip()[:128]
+    return re.sub(r"[\x00-\x1f\x7f]+", "_", value or "").strip()[:128]
 
 
 def _sip_trace_id(message: SipMessage | None) -> str:
