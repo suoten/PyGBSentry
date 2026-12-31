@@ -45,7 +45,7 @@ def test_auth_failure_diagnostics_omit_digest_secrets_and_password_material():
 def test_auth_failure_diagnostics_sanitize_untrusted_control_characters():
     diagnostic = _format_auth_failure_diag(
         {
-            "username": "device-1\\r\\nFORGED",
+            "username": "device-1\r\nFORGED",
             "realm": "realm",
             "uri": "sip:server",
             "algorithm": "MD5",
@@ -64,6 +64,6 @@ def test_auth_failure_diagnostics_sanitize_untrusted_control_characters():
         expected_match_server_realm=False,
     )
 
-    assert "\\r" not in diagnostic
-    assert "\\n" not in diagnostic
+    assert "\r" not in diagnostic
+    assert "\n" not in diagnostic
     assert "device-1_FORGED" in diagnostic
