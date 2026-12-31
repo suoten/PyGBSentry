@@ -39,3 +39,25 @@ async def test_repeated_forked_2xx_confirmation_is_idempotent():
 
     assert first is retry
     assert len(await manager.find_by_call_id("fork-retry-call")) == 1
+
+
+@pytest.mark.asyncio
+async def test_session_timers_are_scoped_to_each_forked_dialog():
+    manager = DialogManager()
+    await manager.create_dialog("fork-timer-call", "local-tag")
+    await manager.confirm_dialog("fork-timer-call", "local-tag", "remote-a")
+    await manager.confirm_dialog("fork-timer-call", "local-tag", "remote-b")
+
+    assert await manager.set_session_timer(
+        "fork-timer-call", "local-tag", expires=120, refresher="uac", to_tag="remote-a"
+    )
+    assert await manager.set_session_timer(
+        "fork-timer-call", "local-tag", expires=240, refresher="uas", to_tag="remote-b"
+    )
+
+    first = await manager.get_dialog("fork-timer-call", "local-tag", "remote-a")
+    second = await manager.get_dialog("fork-timer-call", "local-tag", "remote-b")
+    assert first.session_data["session_expires"] == 120
+    assert second.session_data["session_expires"] == 240
+    assert first.session_data["session_refresher"] == "uac"
+    assert second.session_data["session_refresher"] == "uas"
