@@ -224,10 +224,14 @@ if tracked > max_size then
     local candidates = redis.call('ZRANGE', index_key, 0, tracked - 1)
     for _, old_id in ipairs(candidates) do
         if old_id ~= gb_id and tracked > max_size then
-            redis.call('DEL', failure_prefix .. old_id)
-            redis.call('DEL', lock_prefix .. old_id)
-            redis.call('ZREM', index_key, old_id)
-            tracked = tracked - 1
+            local old_lock_key = lock_prefix .. old_id
+            -- Active lock keys are security state, never capacity-eviction candidates.
+            -- If all entries are locked, temporarily allow the index to exceed max_size.
+            if redis.call('EXISTS', old_lock_key) == 0 then
+                redis.call('DEL', failure_prefix .. old_id)
+                redis.call('ZREM', index_key, old_id)
+                tracked = tracked - 1
+            end
         end
     end
 end
