@@ -575,109 +575,113 @@ class InviteServerState:
             ctx = self._items.get(self._resolve_key_locked(call_id))
             if ctx is None or ctx.message is None or ctx.final_response is None:
                 return
-            try:
-                import secrets
-
-                from app.core.config import settings
-                from app.sip.message import SipMessage
-
-                invite = ctx.message
-                response = ctx.final_response
-                contact = invite.get_header("Contact") or invite.get_header("m") or ""
-                contact_match = re.search(r"<\s*([^>]+?)\s*>", contact)
-                remote_target = contact_match.group(1).strip() if contact_match else contact.split(",", 1)[0].strip()
-                remote_target = re.split(r"\s*;\s*(?:expires|q)\s*=", remote_target, maxsplit=1, flags=re.IGNORECASE)[0].strip()
-                remote_from = invite.get_header("From") or ""
-                local_to = response.get_header("To") or ""
-                remote_tag = re.search(r"(?:^|;)\s*tag=([^;\s]+)", remote_from, re.IGNORECASE)
-                local_tag = re.search(r"(?:^|;)\s*tag=([^;\s]+)", local_to, re.IGNORECASE)
-                call_id_header = invite.get_header("Call-ID") or ""
-                if not remote_target or not remote_tag or not local_tag or not call_id_header:
-                    logger.warning(f"invite_server_state: cannot build dialog BYE without Contact/tags for call_id={call_id}")
-                    return
-
-                bye = SipMessage()
-                bye.method = "BYE"
-                bye.uri = remote_target
-                bye.version = "SIP/2.0"
-                bye.headers["From"] = local_to
-                bye.headers["To"] = remote_from
-                bye.headers["Call-ID"] = call_id_header
-                try:
-                    from app.sip.dialog_manager import dialog_manager
-
-                    cseq_num = await dialog_manager.next_cseq(call_id_header, remote_tag.group(1))
-                except Exception as cseq_err:
-                    logger.debug(f"invite_server_state: dialog CSeq lookup failed: {cseq_err}")
-                    cseq_num = None
-                bye.headers["CSeq"] = f"{cseq_num or 1} BYE"
-
-                transport_proto = (ctx.proto or "UDP").upper()
-                via_proto = "TLS" if transport_proto == "TLS" else transport_proto
-                bye.headers["Via"] = f"SIP/2.0/{via_proto} {settings.SIP_DOMAIN}:{settings.SIP_PORT};branch=z9hG4bK{secrets.token_hex(12)}"
-                record_routes = invite.get_header("Record-Route") or ""
-                routes = []
-                if record_routes:
-                    routes = re.findall(r"<[^>]+>(?:\s*;[^,]*)?|[^,]+", record_routes)
-                    routes = [route.strip() for route in reversed(routes) if route.strip()]
-
-                def _route_uri(value: str) -> str:
-                    match = re.search(r"<\s*([^>]+?)\s*>", value)
-                    return match.group(1).strip() if match else value.strip()
-
-                request_uri = remote_target
-                route_headers = list(routes)
-                if routes:
-                    first_route_uri = _route_uri(routes[0])
-                    if not re.search(r"(?:^|;)\s*lr(?:[;=]|$)", first_route_uri.split("?", 1)[0], re.IGNORECASE):
-                        request_uri = first_route_uri
-                        route_headers = [*routes[1:], f"<{remote_target}>"]
-                    bye.headers["Route"] = ", ".join(route_headers)
-                bye.uri = request_uri
-
-                next_hop = _route_uri(routes[0]) if routes else remote_target
-                scheme_match = re.match(r"^(sips?):", next_hop, re.IGNORECASE)
-                if scheme_match is None:
-                    logger.warning(f"invite_server_state: invalid BYE next hop for call_id={call_id}")
-                    return
-                scheme = scheme_match.group(1).lower()
-                authority = re.sub(r"^sips?:", "", next_hop, flags=re.IGNORECASE).split("?", 1)[0]
-                authority = authority.rsplit("@", 1)[-1].split(";", 1)[0]
-                parsed_hop = urlsplit(f"//{authority}")
-                if not parsed_hop.hostname:
-                    logger.warning(f"invite_server_state: invalid BYE next hop for call_id={call_id}")
-                    return
-                next_port = parsed_hop.port or (5061 if scheme == "sips" else 5060)
-                transport_proto = (ctx.proto or "UDP").upper()
-                if transport_proto == "UDP":
-                    loop = asyncio.get_running_loop()
-                    addresses = await loop.getaddrinfo(parsed_hop.hostname, next_port, type=socket.SOCK_DGRAM)
-                    if not addresses:
-                        logger.warning(f"invite_server_state: unable to resolve BYE next hop for call_id={call_id}")
-                        return
-                    dest_addr = addresses[0][4][:2]
-                elif transport_proto == "TCP":
-                    # An accepted TCP stream is safe to reuse only when the
-                    # dialog next hop is the peer that owns that connection.
-                    try:
-                        hop_ip = socket.gethostbyname(parsed_hop.hostname)
-                    except OSError:
-                        logger.warning(f"invite_server_state: unable to resolve TCP BYE next hop for call_id={call_id}")
-                        return
-                    if (hop_ip, next_port) != (ctx.addr[0], ctx.addr[1]):
-                        logger.warning(f"invite_server_state: refusing BYE over unrelated TCP connection for call_id={call_id}")
-                        return
-                    dest_addr = ctx.addr
-                else:
-                    logger.warning(f"invite_server_state: unsupported BYE transport {transport_proto}")
-                    return
-                bye.headers["Max-Forwards"] = "70"
-            except Exception as e:
-                logger.warning(f"invite_server_state: failed to build BYE for call_id={call_id}: {e}")
-                return
+            invite = ctx.message
+            response = ctx.final_response
+            transport = ctx.transport
+            proto = ctx.proto
+            addr = ctx.addr
 
         try:
-            await self._do_send(ctx.transport, ctx.proto, dest_addr, bye)
+            import secrets
+
+            from app.core.config import settings
+            from app.sip.message import SipMessage
+
+            contact = invite.get_header("Contact") or invite.get_header("m") or ""
+            contact_match = re.search(r"<\\s*([^>]+?)\\s*>", contact)
+            remote_target = contact_match.group(1).strip() if contact_match else contact.split(",", 1)[0].strip()
+            remote_target = re.split(r"\\s*;\\s*(?:expires|q)\\s*=", remote_target, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+            remote_from = invite.get_header("From") or ""
+            local_to = response.get_header("To") or ""
+            remote_tag = re.search(r"(?:^|;)\\s*tag=([^;\\s]+)", remote_from, re.IGNORECASE)
+            local_tag = re.search(r"(?:^|;)\\s*tag=([^;\\s]+)", local_to, re.IGNORECASE)
+            call_id_header = invite.get_header("Call-ID") or ""
+            if not remote_target or not remote_tag or not local_tag or not call_id_header:
+                logger.warning(f"invite_server_state: cannot build dialog BYE without Contact/tags for call_id={call_id}")
+                return
+
+            bye = SipMessage()
+            bye.method = "BYE"
+            bye.uri = remote_target
+            bye.version = "SIP/2.0"
+            bye.headers["From"] = local_to
+            bye.headers["To"] = remote_from
+            bye.headers["Call-ID"] = call_id_header
+            try:
+                from app.sip.dialog_manager import dialog_manager
+
+                cseq_num = await dialog_manager.next_cseq(call_id_header, remote_tag.group(1))
+            except Exception as cseq_err:
+                logger.debug(f"invite_server_state: dialog CSeq lookup failed: {cseq_err}")
+                cseq_num = None
+            bye.headers["CSeq"] = f"{cseq_num or 1} BYE"
+
+            transport_proto = (proto or "UDP").upper()
+            via_proto = "TLS" if transport_proto == "TLS" else transport_proto
+            bye.headers["Via"] = f"SIP/2.0/{via_proto} {settings.SIP_DOMAIN}:{settings.SIP_PORT};branch=z9hG4bK{secrets.token_hex(12)}"
+
+            record_routes = invite.get_header("Record-Route") or ""
+            routes = []
+            if record_routes:
+                routes = re.findall(r"<[^>]+>(?:\\s*;[^,]*)?|[^,]+", record_routes)
+                routes = [route.strip() for route in reversed(routes) if route.strip()]
+
+            def _route_uri(value: str) -> str:
+                match = re.search(r"<\\s*([^>]+?)\\s*>", value)
+                return match.group(1).strip() if match else value.strip()
+
+            request_uri = remote_target
+            route_headers = list(routes)
+            if routes:
+                first_route_uri = _route_uri(routes[0])
+                if not re.search(r"(?:^|;)\\s*lr(?:[;=]|$)", first_route_uri.split("?", 1)[0], re.IGNORECASE):
+                    request_uri = first_route_uri
+                    route_headers = [*routes[1:], f"<{remote_target}>"]
+                bye.headers["Route"] = ", ".join(route_headers)
+            bye.uri = request_uri
+
+            next_hop = _route_uri(routes[0]) if routes else remote_target
+            scheme_match = re.match(r"^(sips?):", next_hop, re.IGNORECASE)
+            if scheme_match is None:
+                logger.warning(f"invite_server_state: invalid BYE next hop for call_id={call_id}")
+                return
+            scheme = scheme_match.group(1).lower()
+            authority = re.sub(r"^sips?:", "", next_hop, flags=re.IGNORECASE).split("?", 1)[0]
+            authority = authority.rsplit("@", 1)[-1].split(";", 1)[0]
+            parsed_hop = urlsplit(f"//{authority}")
+            if not parsed_hop.hostname:
+                logger.warning(f"invite_server_state: invalid BYE next hop for call_id={call_id}")
+                return
+            next_port = parsed_hop.port or (5061 if scheme == "sips" else 5060)
+            if transport_proto == "UDP":
+                loop = asyncio.get_running_loop()
+                addresses = await loop.getaddrinfo(parsed_hop.hostname, next_port, type=socket.SOCK_DGRAM)
+                if not addresses:
+                    logger.warning(f"invite_server_state: unable to resolve BYE next hop for call_id={call_id}")
+                    return
+                dest_addr = addresses[0][4][:2]
+            elif transport_proto == "TCP":
+                # An accepted TCP stream is safe to reuse only when the
+                # dialog next hop is the peer that owns that connection.
+                try:
+                    hop_ip = socket.gethostbyname(parsed_hop.hostname)
+                except OSError:
+                    logger.warning(f"invite_server_state: unable to resolve TCP BYE next hop for call_id={call_id}")
+                    return
+                if (hop_ip, next_port) != (addr[0], addr[1]):
+                    logger.warning(f"invite_server_state: refusing BYE over unrelated TCP connection for call_id={call_id}")
+                    return
+                dest_addr = addr
+            else:
+                logger.warning(f"invite_server_state: unsupported BYE transport {transport_proto}")
+                return
+            bye.headers["Max-Forwards"] = "70"
+        except Exception as e:
+            logger.warning(f"invite_server_state: failed to build BYE for call_id={call_id}: {e}")
+            return
+
+        try:
+            await self._do_send(transport, proto, dest_addr, bye)
             logger.info(f"invite_server_state: sent BYE for call_id={call_id} (Timer H timeout)")
         except Exception as e:
             logger.warning(f"invite_server_state: failed to send BYE for call_id={call_id}: {e}")
