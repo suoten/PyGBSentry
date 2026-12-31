@@ -338,6 +338,19 @@ class TestRedisDeviceAuthLockout:
             assert await second.is_device_auth_locked(gb_id) is True
             assert await client.exists(f"{first._device_auth_failure_prefix}{gb_id}") == 0
 
+            # Concurrent successful-auth cleanup and failed attempts must remain
+            # serialized by the Lua scripts: either a clean state or a valid lock.
+            await asyncio.gather(
+                second.clear_device_auth_failures(gb_id),
+                *(first.record_device_auth_failure(gb_id) for _ in range(12)),
+            )
+            locked = await second.is_device_auth_locked(gb_id)
+            failure_count = await client.zcard(f"{first._device_auth_failure_prefix}{gb_id}")
+            if locked:
+                assert failure_count == 0
+            else:
+                assert failure_count < first._device_auth_max_attempts
+
             stale_id = "34020000002000000098"
             await client.zadd(first._device_auth_index_key, {stale_id: 0})
             await client.set(f"{first._device_auth_lock_prefix}{stale_id}", "1", ex=60)
