@@ -660,16 +660,13 @@ class InviteServerState:
                 if not addresses:
                     logger.warning(f"invite_server_state: unable to resolve BYE next hop for call_id={call_id}")
                     return
-                dest_addr = addresses[0][4][:2]
+                dest_addr = addresses[0][4]
             elif transport_proto == "TCP":
                 # An accepted TCP stream is safe to reuse only when the
                 # dialog next hop is the peer that owns that connection.
-                try:
-                    hop_ip = socket.gethostbyname(parsed_hop.hostname)
-                except OSError:
-                    logger.warning(f"invite_server_state: unable to resolve TCP BYE next hop for call_id={call_id}")
-                    return
-                if (hop_ip, next_port) != (addr[0], addr[1]):
+                loop = asyncio.get_running_loop()
+                addresses = await loop.getaddrinfo(parsed_hop.hostname, next_port, type=socket.SOCK_STREAM)
+                if not any(tuple(item[4][:2]) == tuple(addr[:2]) for item in addresses):
                     logger.warning(f"invite_server_state: refusing BYE over unrelated TCP connection for call_id={call_id}")
                     return
                 dest_addr = addr
