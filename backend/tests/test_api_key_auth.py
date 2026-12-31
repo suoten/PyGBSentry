@@ -335,3 +335,23 @@ async def test_api_key_scope_allows_matching_superuser_permission():
     )
 
     assert result is superuser
+
+
+
+@pytest.mark.asyncio
+async def test_empty_api_key_scopes_preserve_legacy_unrestricted_permissions():
+    from app.api.deps import require_permission
+
+    request = _request()
+    request.state.auth_method = "api_key"
+    request.state.api_key_id = "legacy-key"
+    request.state.api_key_scopes = []
+    superuser = SimpleNamespace(is_superuser=True, tenant_id="tenant-a", username="root")
+
+    result = await require_permission("records.manage")(
+        request=request,
+        current_user=superuser,
+        db=_AuthDB([]),
+    )
+
+    assert result is superuser
