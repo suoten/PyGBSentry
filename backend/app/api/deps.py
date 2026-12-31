@@ -44,13 +44,6 @@ async def get_current_user(
         cookie_token = request.cookies.get("access_token")
         if cookie_token:
             token = cookie_token
-    if not token:
-        # 空 token 应直接抛 401，原 pass 逻辑导致后续用空字符串继续校验
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated or session expired, please login again",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
     bearer_token = (token or "").strip()
 
     credentials_exception = HTTPException(
