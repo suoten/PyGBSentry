@@ -136,7 +136,6 @@ def ack_matches_invite(ack: SipMessage, invite: SipMessage, final_response: SipM
     )
 
 
-
 def cancel_matches_invite(cancel: SipMessage, invite: SipMessage) -> bool:
     """Return whether a CANCEL belongs to the supplied INVITE transaction."""
     if not cancel or not invite or cancel.method != "CANCEL" or invite.method != "INVITE":
