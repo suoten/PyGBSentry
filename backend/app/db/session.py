@@ -177,7 +177,7 @@ if is_sqlite:
 # Async database connections are bound to the event loop that created them.
 # The test suite creates a process-wide engine but may execute tests on separate
 # event loops; NullPool prevents a connection from leaking across those loops.
-if str(settings.APP_ENV).lower() == "test":
+if str(settings.APP_ENV).lower() == "test" and not is_sqlite:
     engine_kwargs["poolclass"] = NullPool
 
 engine = create_async_engine(settings.SQLALCHEMY_DATABASE_URI, **engine_kwargs)
