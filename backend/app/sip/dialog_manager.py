@@ -664,8 +664,18 @@ class DialogManager:
         # 防御性上限：单 dialog 最多刷新 100000 次（约 1800s/2 * 100000 ≈ 5 年）
         max_iterations = 100000
         for _ in range(max_iterations):
+            # Read the latest negotiated interval before each refresh. A
+            # successful in-dialog re-INVITE may renegotiate Session-Expires.
+            dialog = await self.get_dialog(call_id, from_tag, to_tag)
+            if dialog is None or dialog.is_terminated():
+                return
+            current_expires = int(
+                dialog.session_data.get("session_expires", expires) or expires
+            )
+            if current_expires <= 0:
+                return
             # expires/2 触发刷新（RFC 4028 §7）
-            await asyncio.sleep(max(float(expires) / 2.0, 1.0))
+            await asyncio.sleep(max(float(current_expires) / 2.0, 1.0))
             # 重新读取最新状态（dialog 可能已被 terminate）
             dialog = await self.get_dialog(call_id, from_tag, to_tag)
             if dialog is None or dialog.is_terminated():
