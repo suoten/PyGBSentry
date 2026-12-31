@@ -102,3 +102,50 @@ async def test_dialog_locks_are_independent_for_each_fork():
     assert first_lock is not None
     assert second_lock is not None
     assert first_lock is not second_lock
+
+
+@pytest.mark.asyncio
+async def test_redis_restore_reconciles_early_alias_with_confirmed_forks(monkeypatch):
+    import json
+
+    manager = DialogManager()
+    manager._redis_persist = True
+    snapshots = {
+        "gb:sip:dialog:restore-call|local-tag": {
+            "call_id": "restore-call",
+            "from_tag": "local-tag",
+            "to_tag": "",
+            "state": "early",
+        },
+        "gb:sip:dialog:restore-call|local-tag|remote-a": {
+            "call_id": "restore-call",
+            "from_tag": "local-tag",
+            "to_tag": "remote-a",
+            "state": "confirmed",
+        },
+        "gb:sip:dialog:restore-call|local-tag|remote-b": {
+            "call_id": "restore-call",
+            "from_tag": "local-tag",
+            "to_tag": "remote-b",
+            "state": "confirmed",
+        },
+    }
+
+    class FakeRedis:
+        async def scan(self, cursor, match, count):
+            if cursor == 0:
+                return 0, list(snapshots)
+            return 0, []
+
+        async def get(self, key):
+            return json.dumps(snapshots[key])
+
+        async def delete(self, key):
+            snapshots.pop(key, None)
+
+    monkeypatch.setattr(manager, "_get_redis", lambda: FakeRedis())
+    await manager.restore_from_redis()
+
+    assert len(await manager.find_by_call_id("restore-call")) == 2
+    assert await manager.get_dialog("restore-call", "local-tag", "remote-a") is not None
+    assert await manager.get_dialog("restore-call", "local-tag", "remote-b") is not None
