@@ -308,3 +308,31 @@ async def test_timer_h_bye_applies_strict_route_set_routing():
     bye = sent[0][1]
     assert bye.uri == "sip:proxy-strict@192.0.2.40:5060"
     assert bye.get_header("Route") == "<sip:proxy-loose@192.0.2.30:5060;lr>, <sip:caller@192.0.2.10:5070>"
+
+
+@pytest.mark.asyncio
+async def test_invite_server_sender_reports_explicit_transport_failure():
+    state = InviteServerState()
+
+    async def failed_sender(transport, proto, addr, message):
+        return False
+
+    state.set_sender(failed_sender)
+    assert await state._do_send(object(), "UDP", ("192.0.2.1", 5060), SipMessage()) is False
+
+
+@pytest.mark.asyncio
+async def test_invite_server_sender_treats_legacy_none_result_as_success():
+    state = InviteServerState()
+
+    async def legacy_sender(transport, proto, addr, message):
+        return None
+
+    state.set_sender(legacy_sender)
+    assert await state._do_send(object(), "UDP", ("192.0.2.1", 5060), SipMessage()) is True
+
+
+@pytest.mark.asyncio
+async def test_invite_server_sender_without_callback_reports_failure():
+    state = InviteServerState()
+    assert await state._do_send(object(), "UDP", ("192.0.2.1", 5060), SipMessage()) is False
