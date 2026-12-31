@@ -699,7 +699,7 @@ class RedisSipStateBackend:
             return
         client = self._get_client()
         if not client:
-            return
+            raise RuntimeError("Redis is unavailable while clearing SIP device authentication failures")
         try:
             await client.eval(
                 _LUA_CLEAR_DEVICE_AUTH_FAILURES,
@@ -711,6 +711,7 @@ class RedisSipStateBackend:
             )
         except Exception as e:
             logger.warning(f"RedisSipStateBackend.clear_device_auth_failures error: {e}")
+            raise RuntimeError("Redis device authentication failure cleanup is unavailable") from e
 
     async def check_register_renewal(self, gb_id: str, call_id: str) -> bool:
         """检查是否为注册续约（同一 gb_id 的 call_id 未变）。
