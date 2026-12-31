@@ -3098,6 +3098,21 @@ class SipInvite:
             logger.warning(f"send_session_refresh_reinvite: dialog disappeared call_id={call_id} to_tag={to_tag}")
             return False
         dialog.cseq = cseq
+        try:
+            async with AsyncSessionLocal() as db:
+                result = await db.execute(
+                    select(StreamSession).where(StreamSession.call_id == call_id)
+                )
+                stream_session = result.scalars().first()
+                if stream_session and cseq > int(stream_session.cseq or 0):
+                    stream_session.cseq = cseq
+                    await db.commit()
+        except Exception as persist_err:
+            logger.warning(
+                f"send_session_refresh_reinvite: failed to persist CSeq before send "
+                f"call_id={call_id} cseq={cseq}: {persist_err}"
+            )
+            return False
         # FIX [memory-constraint]: branch/tag 使用 64 位密码学随机值
         branch = f"z9hG4bK{secrets.token_hex(8)}"
 
@@ -3180,16 +3195,6 @@ class SipInvite:
                     )
                     return False
 
-            # Keep the durable StreamSession sequence in step with the
-            # successful in-dialog request so a process restart cannot reuse it.
-            async with AsyncSessionLocal() as db:
-                result = await db.execute(
-                    select(StreamSession).where(StreamSession.call_id == call_id)
-                )
-                stream_session = result.scalars().first()
-                if stream_session and cseq > int(stream_session.cseq or 0):
-                    stream_session.cseq = cseq
-                    await db.commit()
             logger.debug(
                 f"send_session_refresh_reinvite: received {status} for call_id={call_id} cseq={cseq}"
             )
