@@ -3993,8 +3993,14 @@ async def handle_ack(message: SipMessage, addr: tuple, proto: str, transport):
                 from app.sip.transactions import server_tx_manager
                 from app.sip.server import sip_server
 
-                tx_key = sip_server._tx_key_from_request(message)
-                await server_tx_manager.confirm_transaction(tx_key)
+                # A 2xx ACK has its own Via branch. Confirm the original
+                # INVITE server transaction using the saved INVITE request.
+                invite_request = ctx.message if ctx and ctx.message else None
+                if invite_request is not None:
+                    from app.sip.transactions import tx_key_from_request
+
+                    tx_key = tx_key_from_request(invite_request)
+                    await server_tx_manager.confirm_transaction(tx_key)
             except Exception as _tx_err:
                 # R24-07: confirm_transaction 失败会导致事务卡在 Accepted 状态无法被 prune 清理，提升至 WARNING
                 logger.warning(f"confirm_transaction failed in handle_ack (call_id={call_id}): {_tx_err}")
