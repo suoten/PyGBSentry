@@ -291,8 +291,14 @@ class LocalSipStateBackend:
         if not key:
             return
         async with self._device_auth_lock:
-            self._device_auth_failures.pop(key, None)
+            now = time.monotonic()
+            locked_until = self._device_auth_locked.get(key)
+            if locked_until is not None and now < locked_until:
+                # A REGISTER that passed the lock check before a concurrent
+                # failure must not erase the newly established active lock.
+                return
             self._device_auth_locked.pop(key, None)
+            self._device_auth_failures.pop(key, None)
 
     async def check_register_renewal(self, gb_id: str, call_id: str) -> bool:
         # P2-fix [2026-07-17]: 加锁保护 _register_call_ids 读取，与 record_register_call_id 写入互斥
