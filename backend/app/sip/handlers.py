@@ -689,8 +689,8 @@ async def _check_device_auth_locked(gb_id: str) -> bool:
     try:
         return await get_sip_state_backend().is_device_auth_locked(gb_id)
     except Exception as e:
-        logger.warning(f"Failed to check device auth lock for {gb_id}: {e}")
-        return False
+        logger.error(f"Device auth lock check failed closed for {gb_id}: {e}")
+        return True
 
 
 async def _clear_auth_failures(gb_id: str) -> None:
