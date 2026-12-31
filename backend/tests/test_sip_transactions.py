@@ -36,3 +36,41 @@ async def test_retransmission_is_absorbed_while_register_transaction_is_trying()
     existing, is_new_again = await manager.get_or_create(request)
     assert is_new_again is False
     assert existing is tx
+
+@pytest.mark.asyncio
+async def test_retransmission_replays_existing_provisional_response():
+    manager = SipServerTransactionManager()
+    request = SipMessage()
+    request.method = "REGISTER"
+    request.uri = "sip:34020000002000000001@3402000000"
+    request.headers["Via"] = "SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-register-2"
+    request.headers["Call-ID"] = "register-call-2"
+    request.headers["CSeq"] = "2 REGISTER"
+
+    tx, is_new = await manager.get_or_create(request)
+    assert is_new is True
+
+    response = SipMessage()
+    response.status_code = 180
+    response.reason_phrase = "Ringing"
+    response.headers["Via"] = request.get_header("Via")
+    response.headers["Call-ID"] = request.get_header("Call-ID")
+    response.headers["CSeq"] = request.get_header("CSeq")
+    await manager.update_state(tx.key, response)
+
+    class Transport:
+        def __init__(self):
+            self.sent = []
+
+        def sendto(self, data, addr):
+            self.sent.append((data, addr))
+
+    transport = Transport()
+    handled = await manager.handle_retransmission(
+        tx, ("192.0.2.10", 5060), "UDP", transport
+    )
+
+    assert handled is True
+    assert len(transport.sent) == 1
+    assert transport.sent[0][0] == response.to_bytes()
+    assert transport.sent[0][1] == ("192.0.2.10", 5060)
