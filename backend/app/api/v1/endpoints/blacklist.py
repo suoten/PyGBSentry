@@ -77,15 +77,8 @@ async def remove_blacklist(
 
             logger.warning(f"clear_auth_failure for {ip} after blacklist removal failed: {e}")
 
-        # FIX: [2026-07-16] 也清除 handlers.py 中的 _digest_fail_tracker 和 _digest_locked
-        try:
-            from app.sip.handlers import _clear_auth_failures_by_ip
-
-            await _clear_auth_failures_by_ip(ip)
-        except Exception as e:
-            from loguru import logger
-
-            logger.warning(f"_clear_auth_failures_by_ip failed for {ip}: {e}")
+        # Device digest lockout is keyed by GB ID, not source IP. Do not clear
+        # unrelated device locks when an administrator removes one IP blacklist entry.
 
         from app.sip.server import sip_server
 
