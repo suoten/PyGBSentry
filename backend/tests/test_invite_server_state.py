@@ -105,3 +105,36 @@ async def test_mark_cancelled_does_not_override_acked_or_final_invite():
     assert await state.mark_cancelled(final_key) is None
     assert state._items[acked_key].cancelled is False
     assert state._items[final_key].cancelled is False
+
+
+@pytest.mark.asyncio
+async def test_invite_final_response_claim_wins_atomically_against_cancel():
+    from types import SimpleNamespace
+
+    state = InviteServerState()
+    invite = _invite("z9hG4bK-final-claim")
+    await state.put(invite.call_id, invite, ("192.0.2.1", 5060), "UDP", None)
+    key = state.key_for_message(invite)
+    ok = SimpleNamespace(status_code=200)
+    cancelled = SimpleNamespace(status_code=487)
+
+    assert await state.claim_final_response(key, ok) is True
+    assert await state.mark_cancelled(key) is None
+    assert await state.claim_final_response(key, cancelled) is False
+    assert (await state.get_stats(key))["final_response_sent"] is True
+
+
+@pytest.mark.asyncio
+async def test_cancel_claim_prevents_later_invite_200_response():
+    from types import SimpleNamespace
+
+    state = InviteServerState()
+    invite = _invite("z9hG4bK-cancel-claim")
+    await state.put(invite.call_id, invite, ("192.0.2.1", 5060), "UDP", None)
+    key = state.key_for_message(invite)
+    ok = SimpleNamespace(status_code=200)
+    terminated = SimpleNamespace(status_code=487)
+
+    assert await state.mark_cancelled(key) is not None
+    assert await state.claim_final_response(key, ok) is False
+    assert await state.claim_final_response(key, terminated) is True
