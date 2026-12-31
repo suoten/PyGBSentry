@@ -661,7 +661,7 @@ class InviteServerState:
                 logger.warning(f"invite_server_state: invalid BYE next hop for call_id={call_id}")
                 return
             next_port = parsed_hop.port or (5061 if scheme == "sips" else 5060)
-            uri_transport = re.search(r";\\s*transport=([^;?]+)", next_hop, re.IGNORECASE)
+            uri_transport = re.search(r";\s*transport=([^;?]+)", next_hop, re.IGNORECASE)
             required_transport = "TLS" if scheme == "sips" else (uri_transport.group(1).upper() if uri_transport else "")
             if required_transport and required_transport != transport_proto:
                 logger.warning(f"invite_server_state: refusing BYE transport mismatch for call_id={call_id}")
