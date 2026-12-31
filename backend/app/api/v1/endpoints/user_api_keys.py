@@ -33,6 +33,52 @@ def _audit_tid(user: User) -> str:
     return (user.tenant_id or "default").strip() or "default"
 
 
+async def _enforce_api_key_management_scope(
+    request: Request,
+    current_user: User,
+    db: AsyncSession,
+    required_scope: str,
+) -> None:
+    """Apply explicit scopes to API-key management endpoints."""
+    await deps._enforce_api_key_scope(request, current_user, db, required_scope)
+
+
+async def _validate_delegated_scopes(
+    request: Request,
+    current_user: User,
+    db: AsyncSession,
+    requested_scopes: list[str],
+) -> None:
+    """Prevent a restricted API key from minting a more privileged child key."""
+    if getattr(request.state, "auth_method", None) != "api_key":
+        return
+
+    caller_scopes = getattr(request.state, "api_key_scopes", [])
+    if not caller_scopes or "*" in caller_scopes:
+        return
+
+    requested = set(requested_scopes)
+    if requested and "*" not in requested and requested.issubset(set(caller_scopes)):
+        return
+
+    await safe_auth_audit(
+        db,
+        module="users",
+        action="api_key_create",
+        source="api_key",
+        operator=current_user.username or "unknown",
+        result="failed",
+        tenant_id=_audit_tid(current_user),
+        status_code=403,
+        detail="delegated_scope_escalation",
+        extra_summary=(f"subject_user_id={current_user.id}; caller_scopes={','.join(caller_scopes)}; requested_scopes={','.join(requested_scopes)}"),
+    )
+    raise HTTPException(
+        status_code=403,
+        detail="API key cannot grant scopes it does not possess",
+    )
+
+
 def _normalize_list(value: Any) -> list[str]:
     if value is None:
         return []
@@ -62,9 +108,11 @@ def _normalize_allowed_ips(value: Any) -> list[str]:
 
 @router.get("/me")
 async def list_my_api_keys(
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user),
 ):
+    await _enforce_api_key_management_scope(request, current_user, db, "user_api_keys.view")
     stmt = (
         select(UserApiKey)
         .where(UserApiKey.user_id == current_user.id, UserApiKey.tenant_id == current_user.tenant_id)
@@ -109,6 +157,7 @@ async def create_api_key(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user),
 ):
+    await _enforce_api_key_management_scope(request, current_user, db, "user_api_keys.create")
     name = (payload.name or "").strip()
     if not name:
         await safe_auth_audit(
@@ -181,6 +230,7 @@ async def create_api_key(
         raise HTTPException(status_code=403, detail="Permission denied")
 
     scopes = sorted({scope.lower() for scope in _normalize_list(payload.allowed_scopes)})
+    await _validate_delegated_scopes(request, current_user, db, scopes)
     try:
         allowed_ips = _normalize_allowed_ips(payload.allowed_ips)
     except HTTPException:
@@ -265,9 +315,11 @@ async def create_api_key(
 @router.post("/{key_id}/revoke")
 async def revoke_api_key(
     key_id: str,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_active_user),
 ):
+    await _enforce_api_key_management_scope(request, current_user, db, "user_api_keys.revoke")
     stmt = select(UserApiKey).where(UserApiKey.id == key_id)
     result = await db.execute(stmt)
     record = result.scalars().first()
