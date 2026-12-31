@@ -1,0 +1,54 @@
+import pytest
+
+from app.sip.invite_server_state import InviteServerState
+from app.sip.message import SipMessage
+
+
+def _invite(branch: str) -> SipMessage:
+    message = SipMessage()
+    message.method = "INVITE"
+    message.uri = "sip:device@example.com"
+    message.headers["Via"] = f"SIP/2.0/UDP caller.example:5060;branch={branch}"
+    message.headers["Call-ID"] = "shared-dialog-call"
+    message.headers["CSeq"] = "1 INVITE"
+    message.headers["From"] = "<sip:caller@example.com>;tag=caller"
+    message.headers["To"] = "<sip:device@example.com>"
+    return message
+
+
+@pytest.mark.asyncio
+async def test_invite_server_state_keeps_distinct_transactions_for_same_call_id():
+    state = InviteServerState()
+    first = _invite("z9hG4bK-first")
+    second = _invite("z9hG4bK-second")
+
+    first_key = state.key_for_message(first)
+    second_key = state.key_for_message(second)
+    assert first_key != second_key
+
+    assert await state.put(first.call_id, first, ("192.0.2.1", 5060), "UDP", None) is None
+    assert await state.put(second.call_id, second, ("192.0.2.2", 5060), "UDP", None) is None
+
+    assert set(state._items) == {first_key, second_key}
+    # Legacy Call-ID lookups must fail closed when more than one context exists.
+    assert await state.get_stats(first.call_id) is None
+
+    await state.pop(first_key)
+    assert set(state._items) == {second_key}
+    assert (await state.get_stats(second_key))["call_id"] == second.call_id
+
+
+@pytest.mark.asyncio
+async def test_invite_server_state_retransmission_reuses_same_transaction_context():
+    state = InviteServerState()
+    first = _invite("z9hG4bK-repeat")
+
+    await state.put(first.call_id, first, ("192.0.2.1", 5060), "UDP", None)
+    key = state.key_for_message(first)
+    original = state._items[key]
+
+    retransmission = _invite("z9hG4bK-repeat")
+    await state.put(retransmission.call_id, retransmission, ("192.0.2.1", 5060), "UDP", None)
+
+    assert len(state._items) == 1
+    assert state._items[key] is original
