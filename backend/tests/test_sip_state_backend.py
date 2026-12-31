@@ -63,6 +63,7 @@ class TestRedisAuthFailureCleanup:
             RedisSipStateBackend,
             _LUA_CLEANUP_AUTH_FAILURE_KEY,
             _LUA_CLEANUP_AUTH_FAILURE_INDEX,
+            _LUA_CLEANUP_DEVICE_AUTH_INDEX,
         )
 
         now = time.time()
@@ -89,6 +90,10 @@ class TestRedisAuthFailureCleanup:
                     yield key
 
             async def eval(self, script, numkeys, *args):
+                if script == _LUA_CLEANUP_DEVICE_AUTH_INDEX:
+                    assert numkeys == 1
+                    self.eval_calls.append((script, args[0]))
+                    return 0
                 if script == _LUA_CLEANUP_AUTH_FAILURE_INDEX:
                     assert numkeys == 1
                     index_key, prefix, cutoff = args
@@ -122,7 +127,7 @@ class TestRedisAuthFailureCleanup:
         cleaned = await backend.cleanup_auth_failures()
 
         assert cleaned == 2
-        assert len(client.eval_calls) == 2
+        assert len(client.eval_calls) == 3
         assert client.data == {
             "pygbsentry:sip:auth_failure:192.0.2.1": [(now - 10, "fresh")]
         }
