@@ -48,44 +48,46 @@ def wait_for_server(base_url: str, timeout: int) -> bool:
     return False
 
 
-def test_endpoint(base_url: str, method: str, path: str, expected_status: int, description: str) -> bool:
+def test_endpoint(base_url: str, method: str, path: str, expected_status: int, description: str, request_timeout: int) -> bool:
     """Test a single endpoint and return True if it passes."""
     url = f"{base_url}{path}"
+    started = time.monotonic()
+    print(f"  [RUN ] {method} {path} ({description})", flush=True)
     try:
         req = Request(url, method=method)
-        with urlopen(req, timeout=10) as resp:
+        with urlopen(req, timeout=request_timeout) as resp:
             status = resp.status
             if status == expected_status:
-                print(f"  [PASS] {method} {path} → {status} ({description})")
+                print(f"  [PASS] {method} {path} → {status} ({description}, {time.monotonic() - started:.2f}s)", flush=True)
                 return True
             # Health/readiness probes may correctly report degraded (503) in CI
             # when the optional embedded media server is intentionally disabled.
             if status == 503 and path in ("/api/v1/health/", "/api/v1/health/readiness"):
-                print(f"  [PASS] {method} {path} → 503 ({description}, service reachable but degraded)")
+                print(f"  [PASS] {method} {path} → 503 ({description}, service reachable but degraded, {time.monotonic() - started:.2f}s)", flush=True)
                 return True
             # Accept 401/403 as "endpoint exists but requires auth"
             if status in (401, 403) and expected_status == 200:
-                print(f"  [PASS] {method} {path} → {status} ({description}, auth required)")
+                print(f"  [PASS] {method} {path} → {status} ({description}, auth required, {time.monotonic() - started:.2f}s)", flush=True)
                 return True
-            print(f"  [FAIL] {method} {path} → {status}, expected {expected_status} ({description})")
+            print(f"  [FAIL] {method} {path} → {status}, expected {expected_status} ({description}, {time.monotonic() - started:.2f}s)", flush=True)
             return False
     except HTTPError as e:
         if e.code == 503 and path in ("/api/v1/health/", "/api/v1/health/readiness"):
             print(f"  [PASS] {method} {path} → 503 ({description}, service reachable but degraded)")
             return True
         if e.code in (401, 403) and expected_status == 200:
-            print(f"  [PASS] {method} {path} → {e.code} ({description}, auth required)")
+            print(f"  [PASS] {method} {path} → {e.code} ({description}, auth required, {time.monotonic() - started:.2f}s)", flush=True)
             return True
         if e.code == expected_status:
-            print(f"  [PASS] {method} {path} → {e.code} ({description})")
+            print(f"  [PASS] {method} {path} → {e.code} ({description}, {time.monotonic() - started:.2f}s)", flush=True)
             return True
         print(f"  [FAIL] {method} {path} → {e.code}, expected {expected_status} ({description})")
         return False
     except URLError as e:
-        print(f"  [FAIL] {method} {path} → Connection error: {e} ({description})")
+        print(f"  [FAIL] {method} {path} → Connection error: {e} ({description}, {time.monotonic() - started:.2f}s)", flush=True)
         return False
     except Exception as e:
-        print(f"  [FAIL] {method} {path} → Unexpected error: {e} ({description})")
+        print(f"  [FAIL] {method} {path} → Unexpected error: {e} ({description}, {time.monotonic() - started:.2f}s)", flush=True)
         return False
 
 
@@ -94,6 +96,7 @@ def main():
     parser.add_argument("--host", default="localhost", help="Server host (default: localhost)")
     parser.add_argument("--port", type=int, default=8000, help="Server port (default: 8000)")
     parser.add_argument("--timeout", type=int, default=30, help="Max wait time for server (default: 30s)")
+    parser.add_argument("--request-timeout", type=int, default=10, help="Timeout for each endpoint request (default: 10s)")
     parser.add_argument("--base-url", default=None, help="Full base URL (overrides host/port)")
     args = parser.parse_args()
 
@@ -101,7 +104,8 @@ def main():
 
     print("PyGBSentry Smoke Test")
     print(f"Target: {base_url}")
-    print(f"Timeout: {args.timeout}s")
+    print(f"Startup timeout: {args.timeout}s")
+    print(f"Per-request timeout: {args.request_timeout}s")
     print()
 
     # Wait for server to be ready
@@ -116,7 +120,7 @@ def main():
     passed = 0
     failed = 0
     for method, path, expected, desc in SMOKE_ENDPOINTS:
-        if test_endpoint(base_url, method, path, expected, desc):
+        if test_endpoint(base_url, method, path, expected, desc, args.request_timeout):
             passed += 1
         else:
             failed += 1
