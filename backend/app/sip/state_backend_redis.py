@@ -133,14 +133,16 @@ local index_key = KEYS[1]
 local prefix = ARGV[1]
 local cutoff = tonumber(ARGV[2])
 local stale_ips = redis.call('ZRANGEBYSCORE', index_key, '-inf', cutoff)
+local removed_records = 0
 for _, ip in ipairs(stale_ips) do
+    removed_records = removed_records + redis.call('ZCARD', prefix .. ip)
     redis.call('DEL', prefix .. ip)
 end
-local removed = redis.call('ZREMRANGEBYSCORE', index_key, '-inf', cutoff)
+redis.call('ZREMRANGEBYSCORE', index_key, '-inf', cutoff)
 if redis.call('ZCARD', index_key) == 0 then
     redis.call('DEL', index_key)
 end
-return removed
+return removed_records
 """
 
 _LUA_CLEANUP_AUTH_FAILURE_KEY = """
@@ -443,13 +445,14 @@ class RedisSipStateBackend:
         try:
             # Prune the global IP index first so idle source addresses cannot
             # accumulate even when their per-IP sorted-set keys have expired.
-            await client.eval(
+            removed_from_index = await client.eval(
                 _LUA_CLEANUP_AUTH_FAILURE_INDEX,
                 1,
                 self._auth_failure_index_key,
                 self._auth_failure_prefix,
                 str(cutoff),
             )
+            cleaned += int(removed_from_index or 0)
             async for key in client.scan_iter(match=f"{self._auth_failure_prefix}*", count=200):
                 try:
                     key_text = key.decode() if isinstance(key, bytes) else str(key)
