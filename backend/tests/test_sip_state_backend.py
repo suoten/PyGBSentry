@@ -79,7 +79,7 @@ class TestRedisAuthFailureCleanup:
                     ],
                 }
                 self.index = {
-                    "192.0.2.1": now,
+                    "192.0.2.1": now - 10,
                     "192.0.2.2": now - 500,
                 }
                 self.eval_calls = []
