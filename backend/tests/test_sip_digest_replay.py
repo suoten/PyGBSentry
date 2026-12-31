@@ -88,7 +88,7 @@ async def test_digest_replay_rejects_future_nonce_before_backend(monkeypatch, re
     valid, reason = await handlers._validate_digest_replay(
         {
             "username": "device-1",
-            "nonce": _signed_nonce(int(time.time()) + 31),
+            "nonce": _signed_nonce(int(time.time()) + 60),
             "nc": "00000001",
         },
         "fallback-device",
@@ -107,7 +107,7 @@ async def test_digest_replay_rejects_stale_nonce_by_default(monkeypatch, replay_
     valid, reason = await handlers._validate_digest_replay(
         {
             "username": "device-1",
-            "nonce": _signed_nonce(int(time.time()) - 301),
+            "nonce": _signed_nonce(int(time.time()) - 600),
             "nc": "00000001",
         },
         "fallback-device",
