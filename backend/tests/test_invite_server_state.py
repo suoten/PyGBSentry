@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from app.sip.invite_server_state import InviteServerState
@@ -392,3 +394,40 @@ async def test_ack_wins_before_timer_h_claim():
 
     assert await state.mark_acked(key) is True
     assert await state._claim_timer_h_expiry(key) is None
+
+
+@pytest.mark.asyncio
+async def test_ack_can_update_state_while_retransmit_sender_is_blocked(monkeypatch):
+    import app.sip.invite_server_state as invite_state_module
+
+    monkeypatch.setattr(invite_state_module, "_T1", 0.001)
+    monkeypatch.setattr(invite_state_module, "_T1X64", 1.0)
+    state = InviteServerState()
+    invite = _invite("z9hG4bK-blocked-retransmit")
+    await state.put(invite.call_id, invite, ("192.0.2.1", 5060), "UDP", object())
+    key = state.key_for_message(invite)
+    sender_started = asyncio.Event()
+    release_sender = asyncio.Event()
+
+    async def blocked_sender(transport, proto, addr, message):
+        sender_started.set()
+        await release_sender.wait()
+        return True
+
+    state.set_sender(blocked_sender)
+    response = SipMessage()
+    response.status_code = 200
+    await state.start_2xx_retransmit(key, response)
+    try:
+        await asyncio.wait_for(sender_started.wait(), timeout=0.5)
+        assert await asyncio.wait_for(state.mark_acked(key), timeout=0.1) is True
+    finally:
+        release_sender.set()
+        async with state._lock:
+            ctx = state._items.get(key)
+            task = ctx.retransmit_task if ctx else None
+        if task is not None:
+            try:
+                await asyncio.wait_for(task, timeout=0.5)
+            except asyncio.CancelledError:
+                pass
