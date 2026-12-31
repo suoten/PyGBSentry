@@ -138,7 +138,17 @@ jobs:
         # The current PostgreSQL CI baseline is 24.37%; raise the ratcheting
         # threshold so test failures and coverage regressions block this job.
         env:
-          DATABASE_URL: postgresql+asyncpg://postgres:test@localhost:5432/test_db
+          DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test
           REDIS_URL: redis://localhost:6379/0
           SECRET_KEY: test-secret-key-for-ci
           MEDIA_SERVER_SECRET: test-media-secret
@@ -202,7 +212,17 @@ jobs:
 
       - name: Run integration tests
         env:
-          DATABASE_URL: postgresql+asyncpg://postgres:test@localhost:5432/test_db
+          DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test
           REDIS_URL: redis://localhost:6379/0
           SECRET_KEY: test-secret-key-for-ci
           MEDIA_SERVER_SECRET: test-media-secret
@@ -463,11 +483,16 @@ jobs:
       - name: Start backend server
         env:
           DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
           DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
           POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: test
-          POSTGRES_DB: test_db
           REDIS_HOST: localhost
           REDIS_PASSWORD: ""
           SECRET_KEY: test-secret-key-for-ci-smoke
