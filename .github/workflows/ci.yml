@@ -208,7 +208,26 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pytest pytest-asyncio pytest-cov pytest-mock httpx
+          pip install pytest pytest-asyncio pytest-cov pytest-mock httpx alembic asyncpg
+
+      - name: Apply database migrations
+        env:
+          DATABASE_TYPE: postgresql
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: test_db
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: test
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_DB: test_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test
+          SECRET_KEY: test-secret-key-for-ci
+          MEDIA_SERVER_SECRET: test-media-secret
+          APP_ENV: test
+        run: |
+          alembic upgrade head
 
       - name: Run integration tests
         env:
@@ -228,9 +247,9 @@ jobs:
           MEDIA_SERVER_SECRET: test-media-secret
           APP_ENV: test
         run: |
-          # P2-26: 集成测试允许失败（continue-on-error），结果仅作参考
-          # Coverage is enforced by the main unit-test job; this isolated suite has a smaller denominator.
-          pytest tests/integration/ -v --tb=short --no-cov || echo "::warning::Integration tests failed (non-blocking)"
+          # Integration tests use a separately migrated PostgreSQL database.
+          # Failures must block CI rather than being converted into warnings.
+          pytest tests/integration/ -v --tb=short --no-cov
 
       - name: Upload integration test results
         uses: actions/upload-artifact@v4
