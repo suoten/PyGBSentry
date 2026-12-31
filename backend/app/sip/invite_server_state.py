@@ -561,9 +561,7 @@ class InviteServerState:
                 if response is not None and sender_available:
                     try:
                         await self._do_send(transport, proto, addr, response)
-                        logger.debug(
-                            f"invite_server_state retransmit 2xx: call_id={call_id} count={retransmit_count} interval={interval:.1f}s"
-                        )
+                        logger.debug(f"invite_server_state retransmit 2xx: call_id={call_id} count={retransmit_count} interval={interval:.1f}s")
                     except Exception as e:
                         logger.warning(f"invite_server_state retransmit send failed: {e}")
 
