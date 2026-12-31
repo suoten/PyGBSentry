@@ -146,7 +146,7 @@ class TestRedisAuthFailureCleanup:
 
 class TestRedisAuthFailureCapacity:
     @pytest.mark.asyncio
-    async def test_record_auth_failure_enforces_global_ip_limit(self, monkeypatch):
+    async def test_record_auth_failure_preserves_active_ips_above_soft_limit(self, monkeypatch):
         from app.sip.state_backend_redis import (
             RedisSipStateBackend,
             _LUA_RECORD_AUTH_FAILURE,
@@ -174,11 +174,7 @@ class TestRedisAuthFailureCapacity:
                 self.failures[ip] = [score for score in self.failures[ip] if score > cutoff]
                 self.failures[ip].append(now)
                 self.index[ip] = now
-                while len(self.index) > max_size:
-                    oldest = sorted(self.index, key=lambda value: (self.index[value], value))
-                    evicted = next(value for value in oldest if value != ip)
-                    self.index.pop(evicted, None)
-                    self.failures.pop(evicted, None)
+                # Active failure windows are retained even above the soft cap.
                 return len(self.failures[ip])
 
         backend = RedisSipStateBackend()
@@ -192,8 +188,8 @@ class TestRedisAuthFailureCapacity:
         assert await backend.record_auth_failure("192.0.2.3") == 1
 
         assert client.record_calls == 3
-        assert set(client.index) == {"192.0.2.2", "192.0.2.3"}
-        assert set(client.failures) == {"192.0.2.2", "192.0.2.3"}
+        assert set(client.index) == {"192.0.2.1", "192.0.2.2", "192.0.2.3"}
+        assert set(client.failures) == {"192.0.2.1", "192.0.2.2", "192.0.2.3"}
 
     @pytest.mark.asyncio
     async def test_clear_auth_failure_removes_ip_from_global_index(self, monkeypatch):
@@ -255,13 +251,13 @@ class TestRedisAuthFailureLuaIntegration:
             assert await backend.record_auth_failure("192.0.2.3") == 1
 
             tracked = await client.zrange(backend._auth_failure_index_key, 0, -1)
-            assert set(tracked) == {"192.0.2.2", "192.0.2.3"}
-            assert await client.exists(f"{backend._auth_failure_prefix}192.0.2.1") == 0
+            assert set(tracked) == {"192.0.2.1", "192.0.2.2", "192.0.2.3"}
+            assert await client.zcard(f"{backend._auth_failure_prefix}192.0.2.1") == 1
             assert await client.zcard(f"{backend._auth_failure_prefix}192.0.2.2") == 1
             assert await client.zcard(f"{backend._auth_failure_prefix}192.0.2.3") == 1
 
             await backend.clear_auth_failure("192.0.2.3")
-            assert await client.zrange(backend._auth_failure_index_key, 0, -1) == ["192.0.2.2"]
+            assert set(await client.zrange(backend._auth_failure_index_key, 0, -1)) == {"192.0.2.1", "192.0.2.2"}
 
             stale_ip = "192.0.2.99"
             await client.zadd(backend._auth_failure_index_key, {stale_ip: 699.0})
@@ -276,6 +272,7 @@ class TestRedisAuthFailureLuaIntegration:
             await client.zadd(f"{backend._auth_failure_prefix}{legacy_ip}", {"legacy": 900.0})
             assert await backend.cleanup_auth_failures() == 0
             assert set(await client.zrange(backend._auth_failure_index_key, 0, -1)) == {
+                "192.0.2.1",
                 "192.0.2.2",
                 legacy_ip,
             }
