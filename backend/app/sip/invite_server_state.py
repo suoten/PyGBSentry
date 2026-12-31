@@ -228,6 +228,7 @@ class _InviteContext:
         "transport",
         "cancelled",
         "acked",
+        "timer_h_expired",
         "final_response",
         "retransmit_task",
         "retransmit_count",
@@ -249,6 +250,7 @@ class _InviteContext:
         self.transport = transport
         self.cancelled: bool = False
         self.acked: bool = False
+        self.timer_h_expired: bool = False
         self.final_response: Any = None  # 最后发送的 2xx/487 响应（SipMessage）
         self.retransmit_task: Optional[asyncio.Task] = None
         self.retransmit_count: int = 0
@@ -429,19 +431,25 @@ class InviteServerState:
             return ctx
 
     async def mark_acked(self, call_id: str) -> bool:
-        """标记收到 ACK，停止 2xx 重传。
-
-        返回 True 表示成功标记（事务存在且未已 ACK）。
-        """
+        """标记收到 ACK，停止重传；Timer H 已认领后拒绝迟到 ACK。"""
         async with self._lock:
             ctx = self._items.get(self._resolve_key_locked(call_id))
-            if ctx is None or ctx.acked:
+            if ctx is None or ctx.acked or ctx.timer_h_expired:
                 return False
             ctx.acked = True
             if ctx.retransmit_task:
                 ctx.retransmit_task.cancel()
                 ctx.retransmit_task = None
             return True
+
+    async def _claim_timer_h_expiry(self, call_id: str) -> Optional[int]:
+        """Atomically claim Timer H so a racing ACK cannot cancel timeout cleanup."""
+        async with self._lock:
+            ctx = self._items.get(self._resolve_key_locked(call_id))
+            if ctx is None or ctx.acked or ctx.timer_h_expired:
+                return None
+            ctx.timer_h_expired = True
+            return int(getattr(ctx.final_response, "status_code", 0) or 0)
 
     async def start_2xx_retransmit(self, call_id: str, resp: Any) -> None:
         """启动 2xx/487 响应重传（Timer G）。
@@ -498,11 +506,9 @@ class InviteServerState:
             await asyncio.sleep(deadline)
             # 超时仍未收到 ACK。非 2xx 最终响应（如 487）属于
             # INVITE server transaction：Timer H 到期只终止事务，不发送 BYE。
-            async with self._lock:
-                ctx = self._items.get(self._resolve_key_locked(call_id))
-                if ctx is None or ctx.acked:
-                    return  # 已 ACK 或已移除
-                status = int(getattr(ctx.final_response, "status_code", 0) or 0)
+            status = await self._claim_timer_h_expiry(call_id)
+            if status is None:
+                return  # ACK 已先获胜，或上下文已被移除
             if 200 <= status < 300:
                 logger.warning(f"invite_server_state Timer H expired (TCP/TLS): no ACK for 2xx call_id={call_id}, sending BYE")
                 await self._send_bye_on_timeout(call_id)
@@ -526,11 +532,9 @@ class InviteServerState:
                 # Timer H 到期：2xx 可执行对话清理；非 2xx（如 487）
                 # 只结束 INVITE server transaction，绝不能发送 BYE。
                 if elapsed >= deadline:
-                    async with self._lock:
-                        ctx = self._items.get(self._resolve_key_locked(call_id))
-                        if ctx is None or ctx.acked:
-                            return
-                        status = int(getattr(ctx.final_response, "status_code", 0) or 0)
+                    status = await self._claim_timer_h_expiry(call_id)
+                    if status is None:
+                        return
                     if 200 <= status < 300:
                         logger.warning(f"invite_server_state Timer H expired: no ACK for 2xx call_id={call_id}, sending BYE")
                         await self._send_bye_on_timeout(call_id)
