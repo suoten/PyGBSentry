@@ -469,7 +469,8 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
         req.headers["To"] = message.get_header("To") or ""  # str|None → str
         req.headers["Call-ID"] = call_id
         cseq_header = message.get_header("CSeq") or "1 INVITE"
-        cseq_num = cseq_header.split(" ")[0]
+        cseq_parts = cseq_header.split()
+        cseq_num = cseq_parts[0] if cseq_parts else "1"
         req.headers["CSeq"] = f"{cseq_num} ACK"
         req.headers["Max-Forwards"] = "70"
         req.headers["User-Agent"] = settings.PROJECT_NAME
@@ -538,7 +539,7 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
             record_route=message.get_header("Record-Route"),  # GB28181协议 — 传递Record-Route头到dialog
             # P1-fix [2026-07-17]: SIP Session Timer (RFC 4028) — 传递 200 OK 中的 Session-Expires 头域
             session_expires_header=message.get_header("Session-Expires"),
-            contact=message.get_header("Contact"),
+            contact=message.get_header("Contact") or message.get_header("m"),
         )
         # C-19 4xx-6xx错误处理 — 原elif分支因call_id非空为死代码，移入此分支
         if status_code >= 400:
