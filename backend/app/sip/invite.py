@@ -80,6 +80,32 @@ def _attach_trace_header(req: SipMessage) -> str:
     return (req.get_header("Call-ID") or "").strip()
 
 
+def _sip_header_tag(value: str) -> str:
+    """Extract a SIP header tag parameter without depending on parameter order."""
+    match = re.search(r"(?:^|;)\\s*tag\\s*=\\s*([^;>\\s]+)", str(value or ""), re.IGNORECASE)
+    return match.group(1).strip() if match else ""
+
+
+def _bye_response_matches(request: SipMessage, response: SipMessage) -> bool:
+    """Match a BYE response to its exact request and dialog, not only Call-ID."""
+    if (response.get_header("Call-ID") or "").strip() != (request.get_header("Call-ID") or "").strip():
+        return False
+
+    request_cseq = str(request.get_header("CSeq") or "").split()
+    response_cseq = str(response.get_header("CSeq") or "").split()
+    if len(request_cseq) != 2 or len(response_cseq) != 2:
+        return False
+    if request_cseq[0] != response_cseq[0] or request_cseq[1].upper() != "BYE" or response_cseq[1].upper() != "BYE":
+        return False
+
+    for header in ("From", "To"):
+        if _sip_header_tag(request.get_header(header) or "") != _sip_header_tag(response.get_header(header) or ""):
+            return False
+    return True
+
+
+
+
 from app.core.config import settings, sip_host_for_contact, sip_via_host, sip_from_to_host
 from app.core.async_utils import fire_and_forget  # P0-16: 安全的火-忘任务
 from fastapi import HTTPException
@@ -1364,12 +1390,7 @@ class SipInvite:
                 # response handler 统一 await，同步函数返回 bool 会触发
                 # "object bool can't be used in 'await' expression"。
                 async def _bye_response_handler(msg: SipMessage, addr_t: tuple, proto_t: str, transport_t):
-                    if msg.get_header("Call-ID") != call_id:
-                        return False
-                    # W-03 BYE response handler must also check CSeq method is BYE to avoid mismatch
-                    cseq_val = str(msg.get_header("CSeq") or "").strip()
-                    cseq_method = cseq_val.split(" ", 1)[1].strip().upper() if " " in cseq_val else ""
-                    if cseq_method != "BYE":
+                    if not _bye_response_matches(req, msg):
                         return False
                     if msg.status_code in (200, 481, 486, 603):
                         result_container["received"] = True
