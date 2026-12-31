@@ -79,6 +79,35 @@ class TestLocalRegisterCallIdExpiry:
         assert await backend.check_register_renewal("device-extend", "call-extend") is False
 
 
+class TestAtomicRegisterCallIdRefresh:
+    @pytest.mark.asyncio
+    async def test_refresh_only_extends_matching_unexpired_call_id(self, monkeypatch):
+        from app.sip.state_backend import LocalSipStateBackend
+
+        now = [500.0]
+        monkeypatch.setattr("app.sip.state_backend.time.time", lambda: now[0])
+        backend = LocalSipStateBackend()
+        await backend.record_register_call_id("atomic-device", "call-a", ttl=30)
+
+        assert await backend.refresh_register_call_id("atomic-device", "call-b", ttl=120) is False
+        assert await backend.refresh_register_call_id("atomic-device", "call-a", ttl=120) is True
+        now[0] = 619.999
+        assert await backend.check_register_renewal("atomic-device", "call-a") is True
+        now[0] = 620.0
+        assert await backend.refresh_register_call_id("atomic-device", "call-a", ttl=120) is False
+
+    @pytest.mark.asyncio
+    async def test_refresh_after_deregistration_does_not_resurrect_call_id(self):
+        from app.sip.state_backend import LocalSipStateBackend
+
+        backend = LocalSipStateBackend()
+        await backend.record_register_call_id("atomic-device", "call-a", ttl=300)
+        await backend.clear_register_call_id("atomic-device")
+
+        assert await backend.refresh_register_call_id("atomic-device", "call-a", ttl=300) is False
+        assert await backend.check_register_renewal("atomic-device", "call-a") is False
+
+
 class TestLocalRegisterCallIdDeregistration:
     @pytest.mark.asyncio
     async def test_deregister_then_reregister_same_call_id_is_not_renewal(self):
