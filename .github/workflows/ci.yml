@@ -32,7 +32,7 @@ jobs:
         run: ruff check app/ --output-format=full
 
       - name: Run ruff format check
-        run: ruff format --diff app/
+        run: ruff format --check app/
 
   type-check:
     name: Type Check (advisory)
