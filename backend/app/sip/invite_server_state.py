@@ -497,13 +497,18 @@ class InviteServerState:
         deadline = _T1X64  # 32s
         try:
             await asyncio.sleep(deadline)
-            # 超时仍未收到 ACK
+            # 超时仍未收到 ACK。非 2xx 最终响应（如 487）属于
+            # INVITE server transaction：Timer H 到期只终止事务，不发送 BYE。
             async with self._lock:
                 ctx = self._items.get(self._resolve_key_locked(call_id))
                 if ctx is None or ctx.acked:
                     return  # 已 ACK 或已移除
-            logger.warning(f"invite_server_state Timer H expired (TCP/TLS): no ACK for call_id={call_id} after {deadline:.0f}s, sending BYE")
-            await self._send_bye_on_timeout(call_id)
+                status = int(getattr(ctx.final_response, "status_code", 0) or 0)
+            if 200 <= status < 300:
+                logger.warning(f"invite_server_state Timer H expired (TCP/TLS): no ACK for 2xx call_id={call_id}, sending BYE")
+                await self._send_bye_on_timeout(call_id)
+            else:
+                logger.debug(f"invite_server_state Timer H expired for non-2xx call_id={call_id}; terminating transaction")
             await self.pop(call_id)
         except asyncio.CancelledError:
             logger.debug(f"invite_server_state Timer-H-only cancelled for call_id={call_id}")
@@ -519,10 +524,19 @@ class InviteServerState:
                 await asyncio.sleep(interval)
                 elapsed = time.monotonic() - start
 
-                # Timer H 超时：未收到 ACK，发送 BYE 拆除对话
+                # Timer H 到期：2xx 可执行对话清理；非 2xx（如 487）
+                # 只结束 INVITE server transaction，绝不能发送 BYE。
                 if elapsed >= deadline:
-                    logger.warning(f"invite_server_state Timer H expired: no ACK for call_id={call_id} after {deadline:.0f}s, sending BYE")
-                    await self._send_bye_on_timeout(call_id)
+                    async with self._lock:
+                        ctx = self._items.get(self._resolve_key_locked(call_id))
+                        if ctx is None or ctx.acked:
+                            return
+                        status = int(getattr(ctx.final_response, "status_code", 0) or 0)
+                    if 200 <= status < 300:
+                        logger.warning(f"invite_server_state Timer H expired: no ACK for 2xx call_id={call_id}, sending BYE")
+                        await self._send_bye_on_timeout(call_id)
+                    else:
+                        logger.debug(f"invite_server_state Timer H expired for non-2xx call_id={call_id}; terminating transaction")
                     await self.pop(call_id)
                     return
 
