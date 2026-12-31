@@ -269,23 +269,22 @@ class TestAuthFailureTrackerLock(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("empty_ip", backend._auth_failure_tracker)
         self.assertIn("valid_ip", backend._auth_failure_tracker)
 
-    async def test_size_triggered_cleanup_removes_oldest(self):
-        """超过 _auth_failure_max_size 时应移除最旧的 IP 记录。"""
+    async def test_size_limit_does_not_evict_active_ip_failure_windows(self):
+        """Active IP failure windows must survive soft-cap pressure."""
         from app.sip.state_backend import LocalSipStateBackend
 
         backend = LocalSipStateBackend()
         backend._auth_failure_max_size = 3
-        # 写入 3 个不同时间戳的 IP
-        backend._auth_failure_tracker["old_ip"] = [time.time() - 100]
-        backend._auth_failure_tracker["mid_ip"] = [time.time() - 50]
-        backend._auth_failure_tracker["new_ip"] = [time.time()]
-        # 第 4 个触发清理
+        now = time.time()
+        backend._auth_failure_tracker["old_ip"] = [now - 100]
+        backend._auth_failure_tracker["mid_ip"] = [now - 50]
+        backend._auth_failure_tracker["new_ip"] = [now]
         count = await backend.record_auth_failure("trigger_ip")
-        self.assertGreaterEqual(count, 1, "刚插入的 trigger_ip 应保留并返回其计数")
-        # 最旧的 old_ip 应被移除
-        self.assertNotIn("old_ip", backend._auth_failure_tracker)
-        # trigger_ip 保留
-        self.assertIn("trigger_ip", backend._auth_failure_tracker)
+        self.assertEqual(count, 1)
+        self.assertEqual(
+            set(backend._auth_failure_tracker),
+            {"old_ip", "mid_ip", "new_ip", "trigger_ip"},
+        )
 
 
 class TestPruneLoopCleanup(unittest.IsolatedAsyncioTestCase):
