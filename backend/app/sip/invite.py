@@ -86,6 +86,53 @@ def _sip_header_tag(value: str) -> str:
     return match.group(1).strip() if match else ""
 
 
+def _split_sip_header_values(value: str) -> list[str]:
+    """Split comma-separated SIP name-address values without splitting inside quotes or <>."""
+    values: list[str] = []
+    start = 0
+    angle_depth = 0
+    in_quotes = False
+    escaped = False
+    for index, char in enumerate(str(value or "")):
+        if escaped:
+            escaped = False
+            continue
+        if char == "\\" and in_quotes:
+            escaped = True
+        elif char == '"':
+            in_quotes = not in_quotes
+        elif not in_quotes:
+            if char == "<":
+                angle_depth += 1
+            elif char == ">" and angle_depth:
+                angle_depth -= 1
+            elif char == "," and angle_depth == 0:
+                item = value[start:index].strip()
+                if item:
+                    values.append(item)
+                start = index + 1
+    tail = str(value or "")[start:].strip()
+    if tail:
+        values.append(tail)
+    return values
+
+
+def _sip_name_addr_uri(value: str) -> str:
+    """Return the URI from a SIP name-addr or bare URI header value."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    match = re.search(r"<\\s*([^>]+?)\\s*>", raw)
+    if match:
+        return match.group(1).strip()
+    return raw.split(";", 1)[0].strip()
+
+
+def _uac_route_set(record_route: str) -> list[str]:
+    """Build the UAC route set; RFC 3261 requires reversing response Record-Route order."""
+    return list(reversed(_split_sip_header_values(record_route)))
+
+
 def _bye_response_matches(request: SipMessage, response: SipMessage) -> bool:
     """Match a BYE response to its exact request and dialog, not only Call-ID."""
     if (response.get_header("Call-ID") or "").strip() != (request.get_header("Call-ID") or "").strip():
@@ -385,6 +432,7 @@ def on_invite_response(
     to_tag: str | None = None,
     record_route: str | None = None,
     session_expires_header: str | None = None,
+    contact: str | None = None,
 ) -> None:
     entry = invite_state.invite_pending.pop(call_id, None)
     if not entry:
@@ -408,7 +456,9 @@ def on_invite_response(
                 _dm = dialog_manager
                 # GB28181协议 — 级联场景传递Record-Route头到dialog
                 route_header = result.get("record_route", "")
-                route_set = [route_header] if route_header else None
+                route_set = _uac_route_set(route_header) if route_header else None
+                remote_target = _sip_name_addr_uri(contact or "")
+                initial_cseq = int(result.get("cseq", 1) or 1)
                 # P1-fix [2026-07-17]: SIP Session Timer (RFC 4028) — 协商 200 OK 中的 Session-Expires
                 # GB28181-2016 兼容：无该头域时降级为现有行为，仅记录 debug 日志
                 if session_expires_header:
@@ -428,7 +478,14 @@ def on_invite_response(
                 async def _setup_session_dialog(_cid: str, _ft: str, _tt: str, _exp: int, _ref: str) -> None:
                     """Confirm this fork before attaching its independent Session Timer."""
                     try:
-                        dialog = await _dm.confirm_dialog(_cid, _ft, _tt, route_set=route_set)
+                        dialog = await _dm.confirm_dialog(
+                            _cid,
+                            _ft,
+                            _tt,
+                            cseq=initial_cseq,
+                            remote_target=remote_target,
+                            route_set=route_set,
+                        )
                         if dialog is None:
                             logger.warning(f"on_invite_response: failed to confirm dialog call_id={_cid} to_tag={_tt}")
                             return
@@ -2770,6 +2827,7 @@ class SipInvite:
         result["app"] = app_name
         result["node_id"] = node_id
         result["lease_id"] = lease_id
+        result["cseq"] = invite_cseq
         result["original_sdp"] = sdp if isinstance(sdp, str) else (sdp.decode("utf-8") if isinstance(sdp, bytes) else "")  # C-04 存储原始SDP
         try:
             if tx_manager is None:
@@ -2984,6 +3042,9 @@ class SipInvite:
         req.headers["Call-ID"] = call_id
         req.headers["CSeq"] = f"{cseq} INVITE"
         req.headers["Contact"] = f"<sip:{settings.SIP_ID}@{sip_host_for_contact()}:{settings.SIP_PORT}>"
+        route_set = list(getattr(dialog, "route_set", []) or [])
+        if route_set:
+            req.headers["Route"] = ", ".join(route_set)
         req.headers["Max-Forwards"] = "70"
         req.headers["User-Agent"] = settings.PROJECT_NAME
         # P1-fix [2026-07-17]: 携带 Session-Expires 头域进行保活协商
