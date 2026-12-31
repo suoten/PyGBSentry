@@ -8,9 +8,9 @@ from app.api.v1.endpoints.user_api_keys import _parse_api_key_expiry
 def test_api_key_expiry_converts_utc_offset_to_utc_naive():
     now = datetime(2030, 1, 1, tzinfo=timezone.utc)
 
-    result = _parse_api_key_expiry("2030-01-01T09:00:00+09:00", now=now)
+    result = _parse_api_key_expiry("2030-01-01T10:00:00+09:00", now=now)
 
-    assert result == datetime(2030, 1, 1, tzinfo=timezone.utc).replace(tzinfo=None)
+    assert result == datetime(2030, 1, 1, 1, tzinfo=timezone.utc).replace(tzinfo=None)
     assert result.tzinfo is None
 
 
