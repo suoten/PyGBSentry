@@ -156,10 +156,7 @@ async def create_api_key(
             tenant_id=current_tenant_id,
             status_code=403,
             detail="subject_tenant_mismatch",
-            extra_summary=(
-                f"subject_user_id={user_id}; subject_tenant_id={target_tenant_id}; "
-                f"requested_tenant_id={tenant_id}"
-            ),
+            extra_summary=f"subject_user_id={user_id}; subject_tenant_id={target_tenant_id}; requested_tenant_id={tenant_id}",
         )
         raise HTTPException(status_code=403, detail="Permission denied")
 
