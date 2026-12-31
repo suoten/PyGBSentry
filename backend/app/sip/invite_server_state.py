@@ -342,22 +342,12 @@ class InviteServerState:
         async with self._lock:
             old = self._items.get(key)
             if old is not None:
-                # INVITE 重传场景：根据 RFC 3261 §13.3.1.2 处理
-                if old.acked and old.final_response is not None and self._sender:
-                    # 已 ACK 的会话收到重传 INVITE，重传最终响应
-                    fire_and_forget(self._resend_final(old))
-                    return "retransmitted_final"
-                if old.cancelled and old.final_response is not None and self._sender:
-                    # 已 CANCEL 的会话收到重传 INVITE，重传 487
-                    fire_and_forget(self._resend_final(old))
-                    return "retransmitted_487"
-                if old.final_response is not None and self._sender:
-                    # 已发最终响应但未 ACK，重传最终响应
-                    fire_and_forget(self._resend_final(old))
-                    return "retransmitted_final"
-                # 上下文存在但无最终响应（仍在处理中），取消旧重传任务并覆盖
-                if old.retransmit_task:
-                    old.retransmit_task.cancel()
+                # INVITE 重传必须复用原上下文，不能重新进入应用处理流程。
+                if old.final_response is not None:
+                    if self._sender:
+                        fire_and_forget(self._resend_final(old))
+                    return "retransmitted_487" if old.cancelled else "retransmitted_final"
+                return "retransmitted_processing"
             self._items[key] = _InviteContext(message, addr, proto, transport)
             return None
 
