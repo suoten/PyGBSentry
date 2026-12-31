@@ -263,7 +263,6 @@ return removed
 """
 
 
-
 class RedisSipStateBackend:
     """Redis-backed SipStateBackend for multi-instance deployments.
 
