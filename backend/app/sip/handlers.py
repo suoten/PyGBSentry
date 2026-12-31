@@ -4097,9 +4097,7 @@ async def handle_bye(message: SipMessage, addr: tuple, proto: str, transport):
             if ss_from_tag and ss_to_tag:
                 # StreamSession stores the original INVITE dialog orientation:
                 # From-tag is local and To-tag identifies this remote fork.
-                _ok = await _dm.update_remote_seq(
-                    call_id, ss_from_tag, _cseq_num, to_tag=ss_to_tag
-                )
+                _ok = await _dm.update_remote_seq(call_id, ss_from_tag, _cseq_num, to_tag=ss_to_tag)
                 _dlg = await _dm.get_dialog(call_id, ss_from_tag, ss_to_tag)
                 if _dlg is not None:
                     if _ok is False:
