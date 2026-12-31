@@ -324,7 +324,7 @@ class InviteServerState:
     ) -> Optional[str]:
         """存入一条 INVITE 事务上下文。
 
-        若同一 ``call_id`` 已存在则覆盖（先取消旧的重传任务）。
+        同一 SIP transaction 重传时复用原上下文；不同 transaction 即使 Call-ID 相同也独立保存。
 
         P1-fix [2026-07-17]: 处理 INVITE 重传场景。
         UDP 传输下 INVITE 重传时，若已有上下文处于以下状态，应触发不同行为：
@@ -434,7 +434,8 @@ class InviteServerState:
         if not call_id:
             return
         async with self._lock:
-            ctx = self._items.get(self._resolve_key_locked(call_id))
+            key = self._resolve_key_locked(call_id)
+            ctx = self._items.get(key) if key is not None else None
             if ctx is None:
                 logger.debug(f"start_2xx_retransmit: no context for call_id={call_id}, ignoring")
                 return
