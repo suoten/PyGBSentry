@@ -53,3 +53,66 @@ class TestSipStateBackendFactory:
         finally:
             # 恢复单例，避免影响后续测试
             mod._backend_instance = None
+
+
+class TestRedisAuthFailureCleanup:
+    @pytest.mark.asyncio
+    async def test_cleanup_prunes_and_deletes_empty_keys_atomically(self, monkeypatch):
+        import time
+        from app.sip.state_backend_redis import (
+            RedisSipStateBackend,
+            _LUA_CLEANUP_AUTH_FAILURE_KEY,
+        )
+
+        now = time.time()
+
+        class FakeRedis:
+            def __init__(self):
+                self.data = {
+                    "pygbsentry:sip:auth_failure:192.0.2.1": [
+                        (now - 400, "expired"),
+                        (now - 10, "fresh"),
+                    ],
+                    "pygbsentry:sip:auth_failure:192.0.2.2": [
+                        (now - 500, "expired"),
+                    ],
+                }
+                self.eval_calls = []
+
+            async def scan_iter(self, match, count):
+                for key in list(self.data):
+                    yield key
+
+            async def eval(self, script, numkeys, key, cutoff):
+                # Redis executes each Lua script without interleaving another command.
+                assert script == _LUA_CLEANUP_AUTH_FAILURE_KEY
+                assert numkeys == 1
+                self.eval_calls.append((key, float(cutoff)))
+                expired = [item for item in self.data.get(key, []) if item[0] <= float(cutoff)]
+                remaining = [item for item in self.data.get(key, []) if item[0] > float(cutoff)]
+                if remaining:
+                    self.data[key] = remaining
+                else:
+                    self.data.pop(key, None)
+                return len(expired)
+
+        backend = RedisSipStateBackend()
+        client = FakeRedis()
+        monkeypatch.setattr(backend, "_get_client", lambda: client)
+
+        cleaned = await backend.cleanup_auth_failures()
+
+        assert cleaned == 2
+        assert len(client.eval_calls) == 2
+        assert client.data == {
+            "pygbsentry:sip:auth_failure:192.0.2.1": [(now - 10, "fresh")]
+        }
+
+    @pytest.mark.asyncio
+    async def test_cleanup_returns_zero_when_redis_is_unavailable(self, monkeypatch):
+        from app.sip.state_backend_redis import RedisSipStateBackend
+
+        backend = RedisSipStateBackend()
+        monkeypatch.setattr(backend, "_get_client", lambda: None)
+
+        assert await backend.cleanup_auth_failures() == 0
