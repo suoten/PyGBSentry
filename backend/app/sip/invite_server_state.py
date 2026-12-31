@@ -616,7 +616,11 @@ class InviteServerState:
                 logger.debug(f"invite_server_state: dialog CSeq lookup failed: {cseq_err}")
                 cseq_num = None
             if cseq_num is None:
-                cseq_num = secrets.randbelow(2**31 - 1) + 1
+                try:
+                    cseq_num = int((invite.get_header("CSeq") or "").split()[0]) + 1
+                except (ValueError, IndexError):
+                    logger.warning(f"invite_server_state: invalid INVITE CSeq for call_id={call_id}")
+                    return
             bye.headers["CSeq"] = f"{cseq_num} BYE"
 
             transport_proto = (proto or "UDP").upper()
