@@ -284,6 +284,35 @@ class InviteServerState:
     # ------------------------------------------------------------------
     # 事务状态操作
     # ------------------------------------------------------------------
+    @staticmethod
+    def key_for_message(message: Any) -> str:
+        """Build a stable key for one INVITE server transaction."""
+        from app.sip.transactions import tx_key_from_request
+
+        return tx_key_from_request(message)
+
+    def _resolve_key_locked(self, identifier: str) -> Optional[str]:
+        """Resolve an exact transaction key or an unambiguous legacy Call-ID."""
+        if identifier in self._items:
+            return identifier
+        matches = [
+            key for key, ctx in self._items.items()
+            if (getattr(ctx.message, "call_id", "") or ctx.message.get_header("Call-ID") or "") == identifier
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    async def find_context(self, call_id: str, matcher: Callable[[Any], bool]) -> tuple[Optional[str], Optional[_InviteContext]]:
+        """Find exactly one Call-ID context satisfying a protocol matcher."""
+        async with self._lock:
+            matches = [
+                (key, ctx) for key, ctx in self._items.items()
+                if (getattr(ctx.message, "call_id", "") or ctx.message.get_header("Call-ID") or "") == call_id
+                and matcher(ctx)
+            ]
+            if len(matches) != 1:
+                return None, None
+            return matches[0]
+
 
     async def put(
         self,
@@ -309,8 +338,9 @@ class InviteServerState:
         """
         if not call_id:
             return None
+        key = self.key_for_message(message)
         async with self._lock:
-            old = self._items.get(call_id)
+            old = self._items.get(key)
             if old is not None:
                 # INVITE 重传场景：根据 RFC 3261 §13.3.1.2 处理
                 if old.acked and old.final_response is not None and self._sender:
@@ -328,7 +358,7 @@ class InviteServerState:
                 # 上下文存在但无最终响应（仍在处理中），取消旧重传任务并覆盖
                 if old.retransmit_task:
                     old.retransmit_task.cancel()
-            self._items[call_id] = _InviteContext(message, addr, proto, transport)
+            self._items[key] = _InviteContext(message, addr, proto, transport)
             return None
 
     async def _resend_final(self, ctx: "_InviteContext") -> None:
@@ -350,7 +380,8 @@ class InviteServerState:
         if not call_id:
             return None
         async with self._lock:
-            ctx = self._items.pop(call_id, None)
+            key = self._resolve_key_locked(call_id)
+            ctx = self._items.pop(key, None) if key is not None else None
         if ctx and ctx.retransmit_task:
             ctx.retransmit_task.cancel()
             ctx.retransmit_task = None
@@ -359,7 +390,7 @@ class InviteServerState:
     async def is_cancelled(self, call_id: str) -> bool:
         """检查事务是否已被 CANCEL。"""
         async with self._lock:
-            ctx = self._items.get(call_id)
+            ctx = self._items.get(self._resolve_key_locked(call_id))
             return bool(ctx and ctx.cancelled)
 
     async def mark_cancelled(self, call_id: str) -> Optional[_InviteContext]:
@@ -368,7 +399,7 @@ class InviteServerState:
         若事务不存在或已被取消则返回 None。
         """
         async with self._lock:
-            ctx = self._items.get(call_id)
+            ctx = self._items.get(self._resolve_key_locked(call_id))
             if ctx is None or ctx.cancelled:
                 return None
             ctx.cancelled = True
@@ -380,7 +411,7 @@ class InviteServerState:
         返回 True 表示成功标记（事务存在且未已 ACK）。
         """
         async with self._lock:
-            ctx = self._items.get(call_id)
+            ctx = self._items.get(self._resolve_key_locked(call_id))
             if ctx is None or ctx.acked:
                 return False
             ctx.acked = True
@@ -403,7 +434,7 @@ class InviteServerState:
         if not call_id:
             return
         async with self._lock:
-            ctx = self._items.get(call_id)
+            ctx = self._items.get(self._resolve_key_locked(call_id))
             if ctx is None:
                 logger.debug(f"start_2xx_retransmit: no context for call_id={call_id}, ignoring")
                 return
@@ -422,13 +453,13 @@ class InviteServerState:
             if proto_upper in ("TCP", "TLS", "SCTP"):
                 logger.debug(f"start_2xx_retransmit: reliable transport {proto_upper}, Timer-H only for call_id={call_id}")
                 ctx.retransmit_task = asyncio.create_task(
-                    self._timer_h_only_loop(call_id),
+                    self._timer_h_only_loop(key),
                     name=f"invite_timer_h:{call_id}",
                 )
             else:
                 # UDP：启动重传任务（含 Timer G 重传 + Timer H 超时）
                 ctx.retransmit_task = asyncio.create_task(
-                    self._retransmit_loop(call_id),
+                    self._retransmit_loop(key),
                     name=f"invite_retransmit:{call_id}",  # P2-fix: 便于任务排查
                 )
 
@@ -443,7 +474,7 @@ class InviteServerState:
             await asyncio.sleep(deadline)
             # 超时仍未收到 ACK
             async with self._lock:
-                ctx = self._items.get(call_id)
+                ctx = self._items.get(self._resolve_key_locked(call_id))
                 if ctx is None or ctx.acked:
                     return  # 已 ACK 或已移除
             logger.warning(f"invite_server_state Timer H expired (TCP/TLS): no ACK for call_id={call_id} after {deadline:.0f}s, sending BYE")
@@ -472,7 +503,7 @@ class InviteServerState:
 
                 # 检查是否已 ACK
                 async with self._lock:
-                    ctx = self._items.get(call_id)
+                    ctx = self._items.get(self._resolve_key_locked(call_id))
                     if ctx is None or ctx.acked:
                         return  # 已 ACK 或已移除，停止重传
                     # 重传 2xx 响应
@@ -503,7 +534,7 @@ class InviteServerState:
     async def _send_bye_on_timeout(self, call_id: str) -> None:
         """Timer H 超时后发送 BYE 拆除对话。"""
         async with self._lock:
-            ctx = self._items.get(call_id)
+            ctx = self._items.get(self._resolve_key_locked(call_id))
             if ctx is None or ctx.message is None:
                 return
             # 构造 BYE 消息
@@ -561,7 +592,7 @@ class InviteServerState:
         事务不存在时返回 None。
         """
         async with self._lock:
-            ctx = self._items.get(call_id)
+            ctx = self._items.get(self._resolve_key_locked(call_id))
             if ctx is None:
                 return None
             return {
