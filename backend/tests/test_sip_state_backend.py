@@ -349,3 +349,45 @@ class TestRedisDeviceAuthLockout:
             if keys:
                 await client.delete(*keys)
             await client.aclose()
+
+
+    @pytest.mark.asyncio
+    async def test_capacity_eviction_preserves_active_device_lock(self, monkeypatch):
+        import os
+        import uuid
+
+        redis_asyncio = pytest.importorskip("redis.asyncio")
+        from app.sip.state_backend_redis import RedisSipStateBackend
+
+        client = redis_asyncio.Redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"), decode_responses=True)
+        try:
+            await client.ping()
+        except Exception:
+            await client.aclose()
+            pytest.skip("Redis service is unavailable")
+
+        prefix = f"pygbsentry:test:device-auth-capacity:{uuid.uuid4().hex}"
+        backend = RedisSipStateBackend()
+        backend._device_auth_failure_prefix = f"{prefix}:failure:"
+        backend._device_auth_lock_prefix = f"{prefix}:lock:"
+        backend._device_auth_index_key = f"{prefix}:index"
+        backend._device_auth_window = 300
+        backend._device_auth_max_attempts = 1
+        backend._device_auth_lock_duration = 30
+        backend._device_auth_max_size = 1
+        backend._device_auth_index_ttl = 600
+        monkeypatch.setattr(backend, "_get_client", lambda: client)
+
+        try:
+            await backend.record_device_auth_failure("locked-device")
+            assert await backend.is_device_auth_locked("locked-device") is True
+
+            await backend.record_device_auth_failure("new-device")
+
+            assert await backend.is_device_auth_locked("locked-device") is True
+            assert await client.zcard(backend._device_auth_index_key) == 2
+        finally:
+            keys = [key async for key in client.scan_iter(match=f"{prefix}:*")]
+            if keys:
+                await client.delete(*keys)
+            await client.aclose()
