@@ -276,6 +276,13 @@ class SipServerTransactionManager:
         async with self._lock:
             self._start_timer_i_locked(key, timeout)
 
+
+    async def get_transaction(self, key: str) -> SipServerTransaction | None:
+        """Return a transaction snapshot reference for protocol matching."""
+        async with self._lock:
+            return self._tx.get(key)
+
+
     # INVITE事务状态机不完整 — 收到ACK时调用，Accepted -> Confirmed
     async def confirm_transaction(self, key: str):
         async with self._lock:
