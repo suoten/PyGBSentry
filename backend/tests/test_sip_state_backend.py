@@ -352,6 +352,7 @@ class TestRedisDeviceAuthLockout:
             # Once the independent lock TTL has expired, cleanup may remove the
             # stale index entry without touching any active lock.
             await client.delete(f"{first._device_auth_lock_prefix}{stale_id}")
+            await client.zadd(first._device_auth_index_key, {stale_id: 0})
             await first.cleanup_auth_failures()
             assert await client.zscore(first._device_auth_index_key, stale_id) is None
         finally:
