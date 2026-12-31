@@ -61,3 +61,44 @@ async def test_session_timers_are_scoped_to_each_forked_dialog():
     assert second.session_data["session_expires"] == 240
     assert first.session_data["session_refresher"] == "uac"
     assert second.session_data["session_refresher"] == "uas"
+
+
+@pytest.mark.asyncio
+async def test_remote_cseq_validation_is_scoped_to_each_forked_dialog():
+    manager = DialogManager()
+    await manager.create_dialog("fork-cseq-call", "local-tag")
+    await manager.confirm_dialog("fork-cseq-call", "local-tag", "remote-a")
+    await manager.confirm_dialog("fork-cseq-call", "local-tag", "remote-b")
+
+    assert await manager.update_remote_seq(
+        "fork-cseq-call", "local-tag", 10, to_tag="remote-a"
+    )
+    assert await manager.update_remote_seq(
+        "fork-cseq-call", "local-tag", 7, to_tag="remote-b"
+    )
+    assert not await manager.update_remote_seq(
+        "fork-cseq-call", "local-tag", 9, to_tag="remote-a"
+    )
+
+    first = await manager.get_dialog("fork-cseq-call", "local-tag", "remote-a")
+    second = await manager.get_dialog("fork-cseq-call", "local-tag", "remote-b")
+    assert first.remote_seq == 10
+    assert second.remote_seq == 7
+
+
+@pytest.mark.asyncio
+async def test_dialog_locks_are_independent_for_each_fork():
+    manager = DialogManager()
+    await manager.create_dialog("fork-lock-call", "local-tag")
+    await manager.confirm_dialog("fork-lock-call", "local-tag", "remote-a")
+    await manager.confirm_dialog("fork-lock-call", "local-tag", "remote-b")
+
+    first_lock = await manager.acquire_dialog_lock(
+        "fork-lock-call", "local-tag", "remote-a"
+    )
+    second_lock = await manager.acquire_dialog_lock(
+        "fork-lock-call", "local-tag", "remote-b"
+    )
+    assert first_lock is not None
+    assert second_lock is not None
+    assert first_lock is not second_lock
