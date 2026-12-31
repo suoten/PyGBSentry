@@ -3943,8 +3943,16 @@ async def handle_cancel(message: SipMessage, addr: tuple, proto: str, transport)
     if ctx:
         try:
             resp2 = create_response(ctx.message, 487, "Request Terminated", received_addr=ctx.addr)
-            await send_response(ctx.transport, ctx.proto, ctx.addr, resp2)
-            await invite_server_state.start_2xx_retransmit(state_key, resp2)
+            # The INVITE handler may also observe the cancellation and try to
+            # produce 487. Reserve the final response here before sending so
+            # exactly one path can put it on the wire.
+            if not await invite_server_state.claim_final_response(state_key, resp2):
+                return
+            sent = await send_response(ctx.transport, ctx.proto, ctx.addr, resp2)
+            if sent:
+                await invite_server_state.start_2xx_retransmit(state_key, resp2)
+            else:
+                await invite_server_state.pop(state_key)
         except Exception as e:
             logger.warning(f"Failed to send 487 response: {e}")
             await invite_server_state.pop(state_key)
