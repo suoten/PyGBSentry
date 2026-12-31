@@ -1,5 +1,6 @@
 import sys
 import os
+import asyncio
 import tempfile
 from typing import AsyncGenerator
 
@@ -33,6 +34,14 @@ os.environ.setdefault("LOG_DIR", _TEST_LOG_DIR)
 # settings.SQLALCHEMY_DATABASE_URI (and other fields) for downstream tests
 # such as test_commercial_readiness_e2e that depend on the real app.
 import app.core.config  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def event_loop():
+    """Create an event loop for the test session."""
+    loop = asyncio.new_event_loop()
+    yield loop
+    loop.close()
 
 
 # --- Database fixtures ---
