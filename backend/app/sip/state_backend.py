@@ -252,6 +252,9 @@ class LocalSipStateBackend:
             self._device_auth_failures[key] = failures
             if len(failures) >= self._device_auth_max_attempts:
                 self._device_auth_locked[key] = now + self._device_auth_lock_duration
+                # Match Redis semantics: the active lock is the security state;
+                # the rolling failure window is no longer needed while locked.
+                self._device_auth_failures.pop(key, None)
 
             if len(self._device_auth_failures) > self._device_auth_max_size:
                 # Never evict an active lock: doing so would turn capacity pressure
