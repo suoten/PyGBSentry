@@ -122,28 +122,17 @@ def ack_matches_invite(ack: SipMessage, invite: SipMessage, final_response: SipM
         invite_from_tag = _extract_tag(invite.get_header("From") or "")
         ack_to_tag = _extract_tag(ack.get_header("To") or "")
         response_to_tag = _extract_tag(final_response.get_header("To") or "")
-        return bool(
-            ack_from_tag
-            and ack_from_tag == invite_from_tag
-            and ack_to_tag
-            and ack_to_tag == response_to_tag
-        )
+        return bool(ack_from_tag and ack_from_tag == invite_from_tag and ack_to_tag and ack_to_tag == response_to_tag)
 
     # A non-2xx ACK is part of the INVITE transaction and reuses its branch.
     if ack_branch or invite_branch:
-        return bool(
-            ack_branch
-            and ack_branch == invite_branch
-            and ack_sent_by
-            and ack_sent_by == invite_sent_by
-        )
+        return bool(ack_branch and ack_branch == invite_branch and ack_sent_by and ack_sent_by == invite_sent_by)
     # RFC 2543 compatibility for legacy requests without a branch parameter.
     return bool(
         ack_sent_by
         and ack_sent_by == invite_sent_by
         and (ack.uri or "") == (invite.uri or "")
-        and _extract_tag(ack.get_header("From") or "")
-        == _extract_tag(invite.get_header("From") or "")
+        and _extract_tag(ack.get_header("From") or "") == _extract_tag(invite.get_header("From") or "")
     )
 
 
@@ -171,13 +160,7 @@ def cancel_matches_invite(cancel: SipMessage, invite: SipMessage) -> bool:
     invite_sent_by = _extract_via_sent_by(invite_via)
 
     if cancel_branch or invite_branch:
-        return bool(
-            cancel_branch
-            and invite_branch
-            and cancel_branch == invite_branch
-            and cancel_sent_by
-            and cancel_sent_by == invite_sent_by
-        )
+        return bool(cancel_branch and invite_branch and cancel_branch == invite_branch and cancel_sent_by and cancel_sent_by == invite_sent_by)
 
     # Legacy RFC 2543 matching when the magic-cookie branch is absent.
     return bool(
@@ -377,12 +360,10 @@ class SipServerTransactionManager:
         async with self._lock:
             self._start_timer_i_locked(key, timeout)
 
-
     async def get_transaction(self, key: str) -> SipServerTransaction | None:
         """Return a transaction snapshot reference for protocol matching."""
         async with self._lock:
             return self._tx.get(key)
-
 
     # INVITE事务状态机不完整 — 收到ACK时调用，Accepted -> Confirmed
     async def confirm_transaction(self, key: str):
