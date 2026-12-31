@@ -126,7 +126,7 @@ class TestRedisAuthFailureCleanup:
         assert client.data == {
             "pygbsentry:sip:auth_failure:192.0.2.1": [(now - 10, "fresh")]
         }
-        assert client.index == {"192.0.2.1": now}
+        assert client.index == {"192.0.2.1": now - 10}
 
     @pytest.mark.asyncio
     async def test_cleanup_returns_zero_when_redis_is_unavailable(self, monkeypatch):
