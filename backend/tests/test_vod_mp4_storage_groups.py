@@ -110,3 +110,52 @@ if __name__ == "__main__":
     import unittest
 
     unittest.main()
+
+
+class TestMp4PreferredNodeFailover(IsolatedAsyncioTestCase):
+    async def test_healthy_active_node_is_preferred(self):
+        from app.core import media_nodes_db as mod
+
+        active = mod.RuntimeMediaNode("active", "127.0.0.1", 80, 30000, "127.0.0.1", 80, "secret")
+        scheduler = mock.AsyncMock(return_value=active)
+        with mock.patch.object(mod, "select_best_db_node", new=scheduler):
+            selected = await mod.select_mp4_storage_node(
+                DummyDB(),
+                candidate_node_ids=["active", "standby"],
+                preferred_node_id="active",
+            )
+
+        self.assertIs(selected, active)
+        scheduler.assert_awaited_once_with(mock.ANY, candidate_node_ids=["active"])
+
+    async def test_unhealthy_active_node_fails_over_within_storage_group(self):
+        from app.core import media_nodes_db as mod
+
+        standby = mod.RuntimeMediaNode("standby", "127.0.0.2", 81, 30001, "127.0.0.2", 81, "secret")
+        scheduler = mock.AsyncMock(side_effect=[None, standby])
+        db = DummyDB()
+        with mock.patch.object(mod, "select_best_db_node", new=scheduler):
+            selected = await mod.select_mp4_storage_node(
+                db,
+                candidate_node_ids=["active", "standby"],
+                preferred_node_id="active",
+            )
+
+        self.assertIs(selected, standby)
+        self.assertEqual(scheduler.await_args_list[0].kwargs["candidate_node_ids"], ["active"])
+        self.assertEqual(scheduler.await_args_list[1].kwargs["candidate_node_ids"], ["active", "standby"])
+
+    async def test_preferred_node_outside_storage_group_is_never_probed(self):
+        from app.core import media_nodes_db as mod
+
+        standby = mod.RuntimeMediaNode("standby", "127.0.0.2", 81, 30001, "127.0.0.2", 81, "secret")
+        scheduler = mock.AsyncMock(return_value=standby)
+        with mock.patch.object(mod, "select_best_db_node", new=scheduler):
+            selected = await mod.select_mp4_storage_node(
+                DummyDB(),
+                candidate_node_ids=["standby"],
+                preferred_node_id="outside-group",
+            )
+
+        self.assertIs(selected, standby)
+        scheduler.assert_awaited_once_with(mock.ANY, candidate_node_ids=["standby"])
