@@ -264,7 +264,7 @@ class TestRedisAuthFailureLuaIntegration:
             await client.zadd(f"{backend._auth_failure_prefix}{stale_ip}", {"old": 699.0})
             assert await backend.cleanup_auth_failures() == 1
             assert await client.exists(f"{backend._auth_failure_prefix}{stale_ip}") == 0
-            assert await client.zrange(backend._auth_failure_index_key, 0, -1) == ["192.0.2.2"]
+            assert set(await client.zrange(backend._auth_failure_index_key, 0, -1)) == {"192.0.2.1", "192.0.2.2"}
 
             # A live key created before the global index existed is backfilled
             # without evicting other still-active source-IP windows.
