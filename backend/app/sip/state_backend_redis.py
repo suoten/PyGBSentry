@@ -252,8 +252,12 @@ return redis.call('EXISTS', KEYS[1])
 """
 
 _LUA_CLEAR_DEVICE_AUTH_FAILURES = """
+-- A request that passed the lock check before a concurrent failure must not
+-- erase a lock established by that failure while digest verification ran.
+if redis.call('EXISTS', KEYS[2]) == 1 then
+    return 0
+end
 redis.call('DEL', KEYS[1])
-redis.call('DEL', KEYS[2])
 redis.call('ZREM', KEYS[3], ARGV[1])
 return 1
 """
