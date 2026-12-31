@@ -1,6 +1,5 @@
 import sys
 import os
-import asyncio
 import tempfile
 from typing import AsyncGenerator
 
@@ -37,14 +36,6 @@ import app.core.config  # noqa: E402
 
 
 # --- Database fixtures ---
-
-@pytest.fixture(scope="session")
-def event_loop():
-    """Create an event loop for the test session."""
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
-
 
 @pytest_asyncio.fixture(scope="session")
 async def test_engine():
