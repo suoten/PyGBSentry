@@ -217,7 +217,7 @@ def build_mp4_vod_reconciliation_report(
             continue
 
         def _lease_fields(relative_name: str) -> dict:
-            lease = inspect_upload_lease(root / relative_name)
+            lease = _inspect_lease(relative_name)
             return {
                 "upload_state": lease.get("state", "uncertain"),
                 "upload_lease_age_seconds": lease.get("age_seconds"),
