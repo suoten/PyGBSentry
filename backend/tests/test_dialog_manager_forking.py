@@ -902,7 +902,7 @@ async def test_dialog_request_lock_fails_closed_on_malformed_redis_snapshot(monk
 
     redis = MalformedSnapshotRedis()
     manager = DialogManager()
-    dialog = await manager.create_dialog("malformed-call", "local-tag")
+    await manager.create_dialog("malformed-call", "local-tag")
     await manager.confirm_dialog("malformed-call", "local-tag", "remote-tag")
     manager._redis_persist = True
     monkeypatch.setattr(manager, "_get_redis", lambda: redis)
