@@ -322,11 +322,29 @@ async def decide_deletion_approval_request(
     report = await _current_report(db, current_user)
     if report.get("scan_status") != "complete" or report.get("playback_state") != "complete":
         raise HTTPException(status_code=409, detail="Reconciliation is incomplete; approval is blocked")
-    if not any(
-        validate_mp4_review_candidate(item, request.candidate_key)
-        for item in report.get("items", [])
-    ):
+    candidate = next(
+        (
+            item for item in report.get("items", [])
+            if validate_mp4_review_candidate(item, request.candidate_key)
+            and str(item.get("tenant_id")) == request.tenant_id
+        ),
+        None,
+    )
+    if candidate is None:
         raise HTTPException(status_code=409, detail="Candidate identity or orphan state has changed")
+
+    latest_review_result = await db.execute(
+        select(Mp4VodReconciliationReview)
+        .where(
+            Mp4VodReconciliationReview.candidate_key == request.candidate_key,
+            Mp4VodReconciliationReview.tenant_id == request.tenant_id,
+        )
+        .order_by(desc(Mp4VodReconciliationReview.created_at))
+        .limit(1)
+    )
+    latest_review = latest_review_result.scalar_one_or_none()
+    if latest_review is None or latest_review.decision != "confirmed_orphan":
+        raise HTTPException(status_code=409, detail="Latest human review no longer confirms this orphan candidate")
 
     try:
         updated = await record_mp4_deletion_approval(
