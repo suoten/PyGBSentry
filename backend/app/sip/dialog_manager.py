@@ -597,7 +597,7 @@ class DialogManager:
                     snapshot = self._snapshot_dialog(dialog)
             # Publish the tombstone before releasing the distributed request lock.
             if snapshot:
-                await self._persist_snapshot(snapshot)
+                await self._persist_snapshot(snapshot, raise_on_error=self._redis_persist)
         return dialog
 
     # W-05 acquire_dialog_lock添加全局锁保护，与其它方法一致
