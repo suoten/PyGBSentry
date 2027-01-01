@@ -45,7 +45,7 @@ def test_reconciliation_marks_untracked_mp4_as_non_actionable_orphan(tmp_path):
     orphan = next(item for item in report["items"] if item["status"] == "orphan_candidate")
     assert orphan["safe_to_delete"] is False
     assert orphan["playback_state"] == "inactive"
-    assert "upload_state_not_checked" in orphan["reason"]
+    assert "no_active_upload_lease_observed" in orphan["reason"]
 
 
 def test_reconciliation_does_not_follow_symlinked_tenant_or_file(tmp_path):
