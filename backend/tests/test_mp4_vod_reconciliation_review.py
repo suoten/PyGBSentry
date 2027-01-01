@@ -165,8 +165,6 @@ async def test_review_submission_revalidates_candidate_and_records_reviewer(
 
     from app.api.v1.endpoints import mp4_vod_review
     from app.api.v1.endpoints.mp4_vod_review import Mp4VodReviewCreate, create_review
-    from app.services.mp4_vod_reconciliation_review import build_mp4_review_candidate_key
-
     tenant_id = "tenant-a"
     file_name = "tenant-a/0123456789abcdef.mp4"
     candidate_key = _candidate_key(tenant_id, file_name)
