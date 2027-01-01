@@ -612,3 +612,18 @@ async def test_redis_dialog_lock_refreshes_remote_tombstone_and_sequence(monkeyp
         assert manager._persist_revisions[
             "remote-tombstone-call|local-tag|remote-tag"
         ] == 12
+
+
+@pytest.mark.asyncio
+async def test_redis_dialog_cseq_allocation_fails_closed_when_persistence_unavailable(monkeypatch):
+    manager = DialogManager()
+    manager._redis_persist = True
+    monkeypatch.setattr(manager, "_get_redis", lambda: None)
+    dialog = await manager.create_dialog("cseq-persist-failure", "local-tag")
+    await manager.confirm_dialog("cseq-persist-failure", "local-tag", "remote-tag")
+
+    with pytest.raises(RuntimeError, match="Redis is unavailable"):
+        await manager.next_cseq("cseq-persist-failure", "local-tag", "remote-tag")
+
+    # The unpersisted number is consumed locally and is never returned for use.
+    assert dialog.cseq == 2
