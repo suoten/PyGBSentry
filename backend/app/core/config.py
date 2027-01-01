@@ -315,6 +315,8 @@ class Settings(BaseSettings):
     # Must match MediaNode.mp4_storage_group for every ZLM node eligible to play MP4 VOD.
     # Empty preserves only the legacy single-node deployment fallback.
     VOD_MP4_STORAGE_GROUP: str = ""
+    VOD_MP4_UPLOAD_LEASE_TTL_SECONDS: int = 900  # 上传租约心跳过期阈值(秒),仅用于标记状态判断
+    VOD_MP4_PLAYBACK_QUERY_CONCURRENCY: int = 8  # 对账时并发查询 ZLM 节点上限
     VOD_MP4_MAX_MB: int = 2048  # 单文件大小上限(MB)
     VOD_MP4_APP: str = "vod"  # ZLM 点播流所属 app(流名 mp4_{id 前 8 位})
     # 嵌入页对外基础地址(平台后端,非 ZLM);空=按请求 base_url 推断,反代场景建议显式配置
