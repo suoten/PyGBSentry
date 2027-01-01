@@ -424,3 +424,35 @@ async def test_outbound_request_lock_is_unavailable_after_dialog_termination():
     assert await manager.acquire_dialog_request_lock(
         "terminated-request-lock", "local-tag", "remote-a"
     ) is None
+
+
+@pytest.mark.asyncio
+async def test_dialog_termination_waits_for_inflight_outbound_request():
+    import asyncio
+
+    manager = DialogManager()
+    await manager.create_dialog("request-termination-race", "local-tag")
+    dialog = await manager.confirm_dialog(
+        "request-termination-race", "local-tag", "remote-a"
+    )
+    request_lock = await manager.acquire_dialog_request_lock(
+        "request-termination-race", "local-tag", "remote-a"
+    )
+    assert request_lock is not None
+
+    await request_lock.acquire()
+    termination = asyncio.create_task(
+        manager.terminate_dialog(
+            "request-termination-race", "local-tag", "remote-a"
+        )
+    )
+    await asyncio.sleep(0)
+
+    assert not termination.done()
+    assert dialog.state is DialogState.CONFIRMED
+
+    request_lock.release()
+    terminated = await asyncio.wait_for(termination, timeout=1)
+
+    assert terminated is dialog
+    assert dialog.state is DialogState.TERMINATED
