@@ -74,6 +74,8 @@ async def collect_mp4_playback_inventory(nodes: list[Any], app: str) -> dict[str
     node_results: list[dict[str, Any]] = []
     media: list[dict[str, Any]] = []
     for node, result in zip(nodes, results):
+        if isinstance(result, asyncio.CancelledError):
+            raise result
         if isinstance(result, BaseException):
             node_results.append(
                 {
