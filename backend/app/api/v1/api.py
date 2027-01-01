@@ -77,6 +77,7 @@ _ENDPOINT_MODULES = [
     "ptz",
     "ai_gateway",
     "vod",
+    "mp4_vod_review",
     "stream_optimization",
     "ssl_cert",
     "sip_trace_ws",
@@ -213,6 +214,7 @@ if not is_server_edition:
     # /api/v1/vod/play|sources|stream|quality-report|optimized-url（与
     # VOD_OPTIMIZATION_GUIDE 文档一致）。
     _mount(vod, tags=["vod"])
+    _mount(mp4_vod_review, prefix="/vod/mp4-reconciliation", tags=["vod", "mp4-reconciliation"])
     _mount(gb_record, prefix="/gb-record", tags=["gb-record"])
     _mount(record_schedule, prefix="/record-schedule", tags=["record-schedule"])
     _mount(regions, prefix="/regions", tags=["regions"])

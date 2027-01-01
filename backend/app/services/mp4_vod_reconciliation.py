@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Iterable
 from urllib.parse import unquote, urlparse
 
 from app.services.mp4_vod_upload_lease import inspect_upload_lease
+from app.services.mp4_vod_reconciliation_review import build_mp4_review_candidate_key
 
 _TENANT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _FILE_RE = re.compile(r"^[A-Fa-f0-9]{16}\.mp4$")
@@ -244,6 +246,22 @@ def build_mp4_vod_reconciliation_report(
                 )
             elif relative not in channel_by_file:
                 abs_file = str((root / relative).resolve(strict=False))
+                try:
+                    file_stat = os.stat(root / relative, follow_symlinks=False)
+                    if not stat.S_ISREG(file_stat.st_mode):
+                        raise OSError("candidate is no longer a regular file")
+                except OSError as exc:
+                    items.append(
+                        {
+                            "status": "uncertain",
+                            "tenant_id": name,
+                            "file_name": relative,
+                            "safe_to_delete": False,
+                            "reason": f"candidate_file_identity_unavailable:{type(exc).__name__}",
+                        }
+                    )
+                    scan_errors = True
+                    continue
                 if lease_state == "active":
                     status = "active_upload"
                     item_playback_state = "unknown"
@@ -264,17 +282,33 @@ def build_mp4_vod_reconciliation_report(
                     status = "orphan_candidate"
                     item_playback_state = "inactive"
                     reason = "no_channel_metadata_or_active_media_path_match; no_active_upload_lease_observed"
-                items.append(
-                    {
-                        "status": status,
-                        "tenant_id": name,
-                        "file_name": relative,
-                        "playback_state": item_playback_state,
-                        **lease_fields,
-                        "safe_to_delete": False,
-                        "reason": reason,
-                    }
-                )
+                candidate_item = {
+                    "status": status,
+                    "tenant_id": name,
+                    "file_name": relative,
+                    "playback_state": item_playback_state,
+                    **lease_fields,
+                    "safe_to_delete": False,
+                    "reason": reason,
+                }
+                if status == "orphan_candidate":
+                    candidate_item.update(
+                        {
+                            "file_size": int(file_stat.st_size),
+                            "file_mtime_ns": int(file_stat.st_mtime_ns),
+                            "file_device": int(file_stat.st_dev),
+                            "file_inode": int(file_stat.st_ino),
+                        }
+                    )
+                    candidate_item["candidate_key"] = build_mp4_review_candidate_key(
+                        name,
+                        relative,
+                        file_size=file_stat.st_size,
+                        file_mtime_ns=file_stat.st_mtime_ns,
+                        file_device=file_stat.st_dev,
+                        file_inode=file_stat.st_ino,
+                    )
+                items.append(candidate_item)
             else:
                 row = channel_by_file[relative]
                 abs_file = str((root / relative).resolve(strict=False))
