@@ -5,7 +5,7 @@ The MP4 reconciliation report is read-only. Human review events are recorded thr
 - `POST /api/v1/vod/mp4-reconciliation/reviews`
 - `GET /api/v1/vod/mp4-reconciliation/reviews`
 
-A submission contains a `candidate_key`, one of `confirmed_orphan`, `not_orphan`, or `needs_investigation`, and a required reason. The API recomputes the current inventory and accepts a review only when the candidate is still an `orphan_candidate`, the filesystem scan is complete, and playback inventory is complete.
+Each current `orphan_candidate` item in the read-only reconciliation report includes its opaque `candidate_key`; clients should submit that exact value. A submission contains a `candidate_key`, one of `confirmed_orphan`, `not_orphan`, or `needs_investigation`, and a required reason. The API recomputes the current inventory and accepts a review only when the candidate is still an `orphan_candidate`, the filesystem scan is complete, and playback inventory is complete.
 
 Review events preserve the reviewer identity, decision, reason, and a compact candidate snapshot. Listing is tenant-scoped; only a superuser can list across tenants.
 
