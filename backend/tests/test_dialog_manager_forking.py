@@ -597,6 +597,10 @@ async def test_redis_dialog_lock_refreshes_remote_tombstone_and_sequence(monkeyp
             "local_seq": 19,
             "remote_seq": 7,
             "cseq": 19,
+            "remote_target": "sip:device@192.0.2.55",
+            "route_set": ["<sip:proxy.example;lr>"],
+            "session_data": {"session_expires": 240, "session_refresher": "uas"},
+            "updated_at": 1234567890.0,
         }
     )
 
@@ -609,6 +613,10 @@ async def test_redis_dialog_lock_refreshes_remote_tombstone_and_sequence(monkeyp
         assert dialog.local_seq == 19
         assert dialog.remote_seq == 7
         assert dialog.cseq == 19
+        assert dialog.remote_target == "sip:device@192.0.2.55"
+        assert dialog.route_set == ["<sip:proxy.example;lr>"]
+        assert dialog.session_data["session_expires"] == 240
+        assert dialog.session_data["session_refresher"] == "uas"
         assert manager._persist_revisions[
             "remote-tombstone-call|local-tag|remote-tag"
         ] == 12
