@@ -825,6 +825,10 @@ async def create_mp4_vod_channel(
             await asyncio.to_thread(_os.remove, abs_path)
         except FileNotFoundError:
             pass
+        except OSError:
+            # Preserve the database error while making the leftover file visible
+            # to operators for later reconciliation.
+            logger.exception("[Mp4Vod] failed to remove upload after metadata commit failure: {}", abs_path)
         raise HTTPException(
             status_code=500,
             detail="Failed to save MP4 channel metadata",
