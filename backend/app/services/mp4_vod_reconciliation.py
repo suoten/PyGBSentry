@@ -274,14 +274,16 @@ def build_mp4_vod_reconciliation_report(
     }
     return {
         "scan_status": "partial" if scan_errors else "complete",
-        "playback_state": "not_checked",
+        "playback_state": playback_status,
+        "playback_nodes": inventory.get("nodes", []),
+        "active_media_count": len(active_media),
         "safe_to_delete": False,
         "summary": counts,
         "items": items,
         "warning": (
-            "Orphan candidates are informational only. "
-            "Active uploads, upload leases, and ZLMediaKit playback have not been checked; "
-            "no files may be deleted."
+            "Active upload leases have not been checked; no files may be deleted."
+            if playback_status == "complete"
+            else "Active uploads and playback state are incomplete; no files may be deleted."
         ),
     }
 
