@@ -8,6 +8,7 @@ from loguru import logger
 from app.services.zlm_stream_control import _get_zlm_client
 
 
+# fmt: off
 async def collect_mp4_playback_inventory(
     nodes: list[Any],
     app: str,
@@ -137,3 +138,4 @@ async def collect_mp4_playback_inventory(
             else "Playback state is incomplete; unmatched files must remain uncertain"
         ),
     }
+# fmt: on
