@@ -193,6 +193,7 @@ async def list_reviews(
 # fmt: on
 
 
+
 class Mp4VodDeletionApprovalRequestCreate(BaseModel):
     candidate_key: str = Field(..., min_length=64, max_length=64)
     reason: str = Field(..., min_length=8, max_length=2000)
@@ -219,7 +220,9 @@ class Mp4VodDeletionApprovalDecision(BaseModel):
         return normalized
 
 
-def _approval_request_to_dict(row: Mp4VodDeletionApprovalRequest, events=None) -> dict:
+def _approval_request_to_dict(
+    row: Mp4VodDeletionApprovalRequest, events=None
+) -> dict:
     return {
         "id": row.id,
         "candidate_key": row.candidate_key,
@@ -236,7 +239,9 @@ def _approval_request_to_dict(row: Mp4VodDeletionApprovalRequest, events=None) -
                 "approver_username": event.approver_username,
                 "decision": event.decision,
                 "reason": event.reason,
-                "created_at": event.created_at.isoformat() if event.created_at else None,
+                "created_at": (
+                    event.created_at.isoformat() if event.created_at else None
+                ),
             }
             for event in (events or [])
         ],
@@ -251,17 +256,33 @@ async def create_deletion_approval_request(
     current_user: User = Depends(deps.require_permission("devices.manage")),
 ):
     report = await _current_report(db, current_user)
-    if report.get("scan_status") != "complete" or report.get("playback_state") != "complete":
-        raise HTTPException(status_code=409, detail="Reconciliation is incomplete")
+    if (
+        report.get("scan_status") != "complete"
+        or report.get("playback_state") != "complete"
+    ):
+        raise HTTPException(
+            status_code=409, detail="Reconciliation is incomplete"
+        )
 
     candidate = next(
-        (item for item in report.get("items", []) if validate_mp4_review_candidate(item, payload.candidate_key)),
+        (
+            item
+            for item in report.get("items", [])
+            if validate_mp4_review_candidate(item, payload.candidate_key)
+        ),
         None,
     )
     if candidate is None:
-        raise HTTPException(status_code=409, detail="Candidate is no longer a verified orphan candidate")
+        raise HTTPException(
+            status_code=409,
+            detail="Candidate is no longer a verified orphan candidate",
+        )
+
     tenant_id = str(candidate["tenant_id"])
-    if not current_user.is_superuser and tenant_id != (current_user.tenant_id or "default"):
+    if (
+        not current_user.is_superuser
+        and tenant_id != (current_user.tenant_id or "default")
+    ):
         raise HTTPException(status_code=404, detail="Candidate not found")
 
     latest_review_result = await db.execute(
@@ -277,19 +298,34 @@ async def create_deletion_approval_request(
     if latest_review is None or latest_review.decision != "confirmed_orphan":
         raise HTTPException(
             status_code=409,
-            detail="A latest confirmed_orphan human review is required before requesting approval",
+            detail=(
+                "A latest confirmed_orphan human review is required "
+                "before requesting approval"
+            ),
         )
 
     snapshot_fields = (
-        "status", "tenant_id", "file_name", "file_size", "file_mtime_ns",
-        "file_device", "file_inode", "reason", "playback_state", "upload_state",
+        "status",
+        "tenant_id",
+        "file_name",
+        "file_size",
+        "file_mtime_ns",
+        "file_device",
+        "file_inode",
+        "reason",
+        "playback_state",
+        "upload_state",
     )
-    snapshot = {key: candidate[key] for key in snapshot_fields if key in candidate}
+    snapshot = {
+        key: candidate[key] for key in snapshot_fields if key in candidate
+    }
     row = Mp4VodDeletionApprovalRequest(
         candidate_key=payload.candidate_key,
         tenant_id=tenant_id,
         file_name=str(candidate["file_name"]),
-        candidate_snapshot=json.dumps(snapshot, ensure_ascii=False, sort_keys=True),
+        candidate_snapshot=json.dumps(
+            snapshot, ensure_ascii=False, sort_keys=True
+        ),
         requester_id=str(current_user.id),
         requester_username=str(current_user.username),
         status="pending",
@@ -308,30 +344,49 @@ async def decide_deletion_approval_request(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.require_permission("devices.manage")),
 ):
-    tenant_id = None if current_user.is_superuser else (current_user.tenant_id or "default")
+    tenant_id = (
+        None
+        if current_user.is_superuser
+        else (current_user.tenant_id or "default")
+    )
     request_stmt = select(Mp4VodDeletionApprovalRequest).where(
         Mp4VodDeletionApprovalRequest.id == request_id
     )
     if tenant_id is not None:
-        request_stmt = request_stmt.where(Mp4VodDeletionApprovalRequest.tenant_id == tenant_id)
+        request_stmt = request_stmt.where(
+            Mp4VodDeletionApprovalRequest.tenant_id == tenant_id
+        )
     request_result = await db.execute(request_stmt)
     request = request_result.scalar_one_or_none()
     if request is None:
-        raise HTTPException(status_code=404, detail="Approval request not found")
+        raise HTTPException(
+            status_code=404, detail="Approval request not found"
+        )
 
     report = await _current_report(db, current_user)
-    if report.get("scan_status") != "complete" or report.get("playback_state") != "complete":
-        raise HTTPException(status_code=409, detail="Reconciliation is incomplete; approval is blocked")
+    if (
+        report.get("scan_status") != "complete"
+        or report.get("playback_state") != "complete"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Reconciliation is incomplete; approval is blocked",
+        )
+
     candidate = next(
         (
-            item for item in report.get("items", [])
+            item
+            for item in report.get("items", [])
             if validate_mp4_review_candidate(item, request.candidate_key)
             and str(item.get("tenant_id")) == request.tenant_id
         ),
         None,
     )
     if candidate is None:
-        raise HTTPException(status_code=409, detail="Candidate identity or orphan state has changed")
+        raise HTTPException(
+            status_code=409,
+            detail="Candidate identity or orphan state has changed",
+        )
 
     latest_review_result = await db.execute(
         select(Mp4VodReconciliationReview)
@@ -344,7 +399,10 @@ async def decide_deletion_approval_request(
     )
     latest_review = latest_review_result.scalar_one_or_none()
     if latest_review is None or latest_review.decision != "confirmed_orphan":
-        raise HTTPException(status_code=409, detail="Latest human review no longer confirms this orphan candidate")
+        raise HTTPException(
+            status_code=409,
+            detail="Latest human review no longer confirms this orphan candidate",
+        )
 
     try:
         updated = await record_mp4_deletion_approval(
@@ -364,7 +422,9 @@ async def decide_deletion_approval_request(
         .where(Mp4VodDeletionApprovalEvent.request_id == updated.id)
         .order_by(Mp4VodDeletionApprovalEvent.created_at.asc())
     )
-    return _approval_request_to_dict(updated, events_result.scalars().all())
+    return _approval_request_to_dict(
+        updated, events_result.scalars().all()
+    )
 
 
 @router.get("/deletion-approval-requests")
@@ -378,12 +438,18 @@ async def list_deletion_approval_requests(
     stmt = select(Mp4VodDeletionApprovalRequest)
     if current_user.is_superuser:
         if tenant_id:
-            stmt = stmt.where(Mp4VodDeletionApprovalRequest.tenant_id == tenant_id)
+            stmt = stmt.where(
+                Mp4VodDeletionApprovalRequest.tenant_id == tenant_id
+            )
     else:
         stmt = stmt.where(
-            Mp4VodDeletionApprovalRequest.tenant_id == (current_user.tenant_id or "default")
+            Mp4VodDeletionApprovalRequest.tenant_id
+            == (current_user.tenant_id or "default")
         )
-    count_result = await db.execute(select(func.count()).select_from(stmt.subquery()))
+
+    count_result = await db.execute(
+        select(func.count()).select_from(stmt.subquery())
+    )
     total = int(count_result.scalar() or 0)
     rows_result = await db.execute(
         stmt.order_by(desc(Mp4VodDeletionApprovalRequest.created_at))
@@ -398,5 +464,14 @@ async def list_deletion_approval_requests(
             .where(Mp4VodDeletionApprovalEvent.request_id == row.id)
             .order_by(Mp4VodDeletionApprovalEvent.created_at.asc())
         )
-        items.append(_approval_request_to_dict(row, events_result.scalars().all()))
-    return {"total": total, "page": page, "page_size": page_size, "items": items, "deletion_authorized": False}
+        items.append(
+            _approval_request_to_dict(row, events_result.scalars().all())
+        )
+
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": items,
+        "deletion_authorized": False,
+    }
