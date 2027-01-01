@@ -476,7 +476,7 @@ async def test_device_termination_waits_for_inflight_dialog_request():
     )
     assert request_lock is not None
 
-    await request_lock.acquire()
+    await request_lock.__aenter__()
     termination = asyncio.create_task(
         manager.terminate_dialogs_by_device("34020000001320000001")
     )
@@ -485,7 +485,7 @@ async def test_device_termination_waits_for_inflight_dialog_request():
     assert not termination.done()
     assert dialog.state is DialogState.CONFIRMED
 
-    request_lock.release()
+    await request_lock.__aexit__(None, None, None)
     terminated = await asyncio.wait_for(termination, timeout=1)
 
     assert terminated == [dialog]
