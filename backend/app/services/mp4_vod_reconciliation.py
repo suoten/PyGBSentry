@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Iterable
 
 _TENANT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_FILE_RE = re.compile(r"^[A-Fa-f0-9]{16}\\.mp4$")
+_FILE_RE = re.compile(r"^[A-Fa-f0-9]{16}\.mp4$")
 
 
 def build_mp4_vod_reconciliation_report(
@@ -41,7 +41,7 @@ def build_mp4_vod_reconciliation_report(
     channel_by_file: dict[str, object] = {}
     for row in channels:
         row_tenant = str(getattr(row, "tenant_id", None) or "default")
-        file_name = str(getattr(row, "file_name", None) or "").replace("\\\\", "/")
+        file_name = str(getattr(row, "file_name", None) or "").replace("\\", "/")
         parts = file_name.split("/")
         if (
             not _TENANT_RE.fullmatch(row_tenant)
