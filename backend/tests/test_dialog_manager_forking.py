@@ -751,11 +751,14 @@ async def test_redis_remote_cseq_validation_refreshes_and_persists_across_worker
     assert not await manager.update_remote_seq(
         "remote-cseq-call", "local-tag", 10, to_tag="remote-tag"
     )
+    assert await manager.update_remote_seq(
+        "remote-cseq-call", "local-tag", 11, to_tag="remote-tag"
+    )
     dialog = await manager.get_dialog("remote-cseq-call", "local-tag", "remote-tag")
-    assert dialog.remote_seq == 10
+    assert dialog.remote_seq == 11
     assert dialog.remote_target == "sip:device@192.0.2.77"
     persisted = json.loads(
         redis.values["gb:sip:dialog:remote-cseq-call|local-tag|remote-tag"]
     )
-    assert persisted["remote_seq"] == 10
-    assert persisted["persist_revision"] >= 12
+    assert persisted["remote_seq"] == 11
+    assert persisted["persist_revision"] > 12
