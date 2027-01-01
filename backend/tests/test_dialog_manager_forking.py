@@ -877,3 +877,42 @@ async def test_dialog_request_lock_rejects_completion_after_redis_lease_loss(mon
     with pytest.raises(RuntimeError, match="lease was lost"):
         async with request_lock:
             redis.values[request_lock._redis_key] = "another-worker-token"
+
+
+@pytest.mark.asyncio
+async def test_dialog_request_lock_fails_closed_on_malformed_redis_snapshot(monkeypatch):
+    class MalformedSnapshotRedis:
+        def __init__(self):
+            self.values = {"gb:sip:dialog:malformed-call|local-tag|remote-tag": "{not-json"}
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def set(self, key, value, nx=False, ex=None):
+            if nx and key in self.values:
+                return None
+            self.values[key] = value
+            return True
+
+        async def eval(self, script, numkeys, key, *args):
+            if "DEL" in script and self.values.get(key) == args[0]:
+                del self.values[key]
+                return 1
+            return 0
+
+    redis = MalformedSnapshotRedis()
+    manager = DialogManager()
+    dialog = await manager.create_dialog("malformed-call", "local-tag")
+    await manager.confirm_dialog("malformed-call", "local-tag", "remote-tag")
+    manager._redis_persist = True
+    monkeypatch.setattr(manager, "_get_redis", lambda: redis)
+
+    request_lock = await manager.acquire_dialog_request_lock(
+        "malformed-call", "local-tag", "remote-tag"
+    )
+    with pytest.raises(RuntimeError, match="snapshot is invalid"):
+        async with request_lock:
+            pytest.fail("operation must not run with a malformed persisted snapshot")
+
+    assert not request_lock._local_lock.locked()
+    assert request_lock._redis_key not in redis.values
