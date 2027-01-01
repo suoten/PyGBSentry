@@ -237,15 +237,14 @@ class DialogManager:
             "secure": dialog.secure,
         }
 
-    async def _persist_snapshot(self, snapshot: dict) -> None:
-        """R24-02: 在锁外执行 Redis I/O 持久化快照。
-
-        应通过 _schedule_persist 调度为 fire-and-forget task，避免在 _global_lock 内阻塞。
-        """
+    async def _persist_snapshot(self, snapshot: dict, *, raise_on_error: bool = False) -> None:
+        """Persist a dialog snapshot, optionally failing closed for CSeq allocation."""
         if not snapshot:
             return
         r = self._get_redis()
         if r is None:
+            if raise_on_error:
+                raise RuntimeError("Redis is unavailable while persisting SIP dialog state")
             return
         try:
             redis_key = f"gb:sip:dialog:{snapshot['call_id']}|{snapshot['from_tag']}" + (f"|{snapshot['to_tag']}" if snapshot.get("to_tag") else "")
@@ -271,6 +270,8 @@ class DialogManager:
             )
         except Exception as e:
             logger.warning(f"Redis persist dialog failed: {e}")
+            if raise_on_error:
+                raise RuntimeError("Redis SIP dialog state persistence failed") from e
 
     def _schedule_persist(self, snapshot: dict | None) -> None:
         """R24-02: 调度 fire-and-forget persist task（在锁内调用安全，不阻塞）。
@@ -643,8 +644,9 @@ class DialogManager:
             return _DialogRequestLock(dialog._request_lock, self, dialog, redis_key)
 
     async def next_cseq(self, call_id: str, from_tag: str, to_tag: str = "", minimum: int = 0) -> int | None:
-        """Atomically allocate the next local CSeq, optionally above a known request number."""
+        """Allocate and persist the next local CSeq before an outbound request is sent."""
         key = self._key(call_id, from_tag, to_tag)
+        snapshot = None
         async with self._global_lock:
             dialog = self._dialogs.get(key) or (self._dialogs.get(self._key(call_id, from_tag)) if not to_tag else None)
             if not dialog:
@@ -655,9 +657,13 @@ class DialogManager:
                 dialog.cseq = max(int(dialog.cseq or 0), int(minimum or 0)) + 1
                 dialog.local_seq = max(int(dialog.local_seq or 0), dialog.cseq)
                 dialog.updated_at = time.time()
-                # Capture the snapshot under lock and persist outside the global lock.
-                self._schedule_persist(self._snapshot_dialog(dialog))
-                return dialog.cseq
+                cseq = dialog.cseq
+                snapshot = self._snapshot_dialog(dialog)
+        # The caller holds the per-dialog request lease. Persisting before return
+        # prevents another worker from allocating the same CSeq after lease handoff.
+        if snapshot:
+            await self._persist_snapshot(snapshot, raise_on_error=self._redis_persist)
+        return cseq
 
     async def update_remote_target(self, call_id: str, from_tag: str, remote_target: str, to_tag: str = "") -> bool:
         """Atomically update a confirmed dialog's remote target after a target-refresh response."""
