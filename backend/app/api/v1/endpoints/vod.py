@@ -788,7 +788,22 @@ async def create_mp4_vod_channel(
             detail=f"Save failed: {str(e)[:120]}",
         ) from e
     finally:
-        await asyncio.to_thread(_finish_vod_mp4_upload, out, abs_path, remove=cleanup_failed_upload)
+        upload_cleanup_ok = await asyncio.to_thread(
+            _finish_vod_mp4_upload, out, abs_path, remove=cleanup_failed_upload
+        )
+
+    # A close/flush failure after an otherwise successful write means the file
+    # is not safe to publish as a channel. Remove the request-owned file and
+    # abort before creating database metadata. During an already-failing upload,
+    # keep the original exception and let the cleanup helper report its errors.
+    if not cleanup_failed_upload and not upload_cleanup_ok:
+        try:
+            await asyncio.to_thread(_os.remove, abs_path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            logger.exception("[Mp4Vod] failed to remove upload after finalization error: {}", abs_path)
+        raise HTTPException(status_code=500, detail="Failed to finalize MP4 upload")
 
     from app.models.mp4_vod import Mp4VodChannel
 
