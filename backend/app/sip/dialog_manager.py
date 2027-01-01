@@ -281,12 +281,19 @@ class DialogManager:
             redis_key = f"gb:sip:dialog:{snapshot['call_id']}|{snapshot['from_tag']}" + (f"|{snapshot['to_tag']}" if snapshot.get("to_tag") else "")
             payload = json.dumps(snapshot, ensure_ascii=False)
             revision = int(snapshot.get("persist_revision", 0) or 0)
-            await r.eval(
+            result = await r.eval(
                 """
                 local current = redis.call('GET', KEYS[1])
                 if current then
                     local ok, decoded = pcall(cjson.decode, current)
-                    if ok and tonumber(decoded.persist_revision or 0) >= tonumber(ARGV[3]) then
+                    if not ok or type(decoded) ~= 'table' then
+                        return -1
+                    end
+                    local current_revision = tonumber(decoded.persist_revision or 0)
+                    if not current_revision then
+                        return -1
+                    end
+                    if current_revision >= tonumber(ARGV[3]) then
                         return 0
                     end
                 end
@@ -299,6 +306,15 @@ class DialogManager:
                 payload,
                 revision,
             )
+            if int(result or 0) != 1:
+                reason = (
+                    "Persisted SIP dialog snapshot is malformed"
+                    if int(result or 0) < 0
+                    else "SIP dialog snapshot revision was not persisted"
+                )
+                if raise_on_error:
+                    raise RuntimeError(reason)
+                logger.warning(reason)
         except Exception as e:
             logger.warning(f"Redis persist dialog failed: {e}")
             if raise_on_error:
