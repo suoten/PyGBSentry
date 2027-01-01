@@ -60,11 +60,13 @@ def build_mp4_vod_reconciliation_report(
         tenant_names = [tenant_id]
     else:
         try:
-            tenant_names = sorted(
-                entry.name for entry in os.scandir(root)
-                if _TENANT_RE.fullmatch(entry.name)
-                and (entry.is_dir(follow_symlinks=False) or entry.is_symlink())
-            )
+            with os.scandir(root) as entries:
+                tenant_names = sorted(
+                    entry.name
+                    for entry in entries
+                    if _TENANT_RE.fullmatch(entry.name)
+                    and (entry.is_dir(follow_symlinks=False) or entry.is_symlink())
+                )
         except OSError as exc:
             return {
                 "scan_status": "unavailable",
@@ -111,6 +113,7 @@ def build_mp4_vod_reconciliation_report(
                             "safe_to_delete": False,
                             "reason": "non_regular_or_symlink_entry",
                         })
+                        scan_errors = True
                         continue
                     disk_names.append(entry.name)
             scanned_tenants.add(name)
