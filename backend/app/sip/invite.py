@@ -1443,9 +1443,7 @@ class SipInvite:
         to_tag = str(getattr(stream_session, "to_tag", "") or "").strip()
         dialog = await dialog_manager.get_dialog(call_id, from_tag, to_tag) if call_id and from_tag else None
         if dialog is None:
-            return await self._send_bye_locked(
-                asset, stream_session, channel_id, wait_response, timeout_seconds
-            )
+            return await self._send_bye_locked(asset, stream_session, channel_id, wait_response, timeout_seconds)
         request_lock = await dialog_manager.acquire_dialog_request_lock(call_id, from_tag, to_tag)
         if request_lock is None:
             logger.info(f"[SipInvite BYE] Refusing BYE for terminated dialog call_id={call_id} to_tag={to_tag}")
@@ -1454,9 +1452,7 @@ class SipInvite:
             current = await dialog_manager.get_dialog(call_id, from_tag, to_tag)
             if current is None or current.is_terminated():
                 return False
-            return await self._send_bye_locked(
-                asset, stream_session, channel_id, wait_response, timeout_seconds
-            )
+            return await self._send_bye_locked(asset, stream_session, channel_id, wait_response, timeout_seconds)
 
     async def _send_bye_locked(self, asset, stream_session, channel_id: str, wait_response: bool = True, timeout_seconds: float = 5.0) -> bool:
         """
