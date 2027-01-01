@@ -1,3 +1,4 @@
+# fmt: off
 import hashlib
 
 
@@ -31,3 +32,4 @@ def validate_mp4_review_candidate(item: dict, candidate_key: str) -> bool:
     except ValueError:
         return False
     return expected == candidate_key
+# fmt: on
