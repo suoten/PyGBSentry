@@ -189,6 +189,8 @@ async def test_redis_restore_does_not_revive_stale_early_alias_after_all_forks_t
 
     assert await manager.find_by_call_id("terminated-call") == []
     assert await manager.get_dialog("terminated-call", "local-tag") is None
+    # Keep the terminated fork snapshot as a tombstone until its TTL expires.
+    assert "gb:sip:dialog:terminated-call|local-tag|remote-a" in snapshots
 
 
 @pytest.mark.asyncio
@@ -292,3 +294,70 @@ async def test_update_remote_target_rejects_empty_or_missing_dialog():
     assert not await manager.update_remote_target(
         "missing-call", "local-tag", "sip:target.example", "remote-a"
     )
+
+
+@pytest.mark.asyncio
+async def test_redis_dialog_persistence_rejects_out_of_order_snapshots(monkeypatch):
+    import json
+
+    manager = DialogManager()
+    manager._redis_persist = True
+    stored = {}
+
+    class FakeRedis:
+        async def eval(self, script, numkeys, key, ttl, payload, revision):
+            current = stored.get(key)
+            if current:
+                current_revision = json.loads(current).get("persist_revision", 0)
+                if current_revision >= int(revision):
+                    return 0
+            stored[key] = payload
+            return 1
+
+    monkeypatch.setattr(manager, "_get_redis", lambda: FakeRedis())
+    dialog = await manager.create_dialog("revision-call", "local-tag")
+    old_snapshot = manager._snapshot_dialog(dialog)
+    dialog.state = DialogState.CONFIRMED
+    dialog.to_tag = "remote-a"
+    dialog.remote_target = "sip:new-target.example"
+    new_snapshot = manager._snapshot_dialog(dialog)
+
+    # Simulate the newer write completing before the older fire-and-forget task.
+    await manager._persist_snapshot(new_snapshot)
+    await manager._persist_snapshot(old_snapshot)
+
+    saved = json.loads(stored["gb:sip:dialog:revision-call|local-tag|remote-a"])
+    assert saved["persist_revision"] == new_snapshot["persist_revision"]
+    assert saved["remote_target"] == "sip:new-target.example"
+    assert saved["state"] == "confirmed"
+
+
+@pytest.mark.asyncio
+async def test_redis_restore_seeds_persist_revision_for_next_write(monkeypatch):
+    import json
+
+    manager = DialogManager()
+    manager._redis_persist = True
+    snapshots = {
+        "gb:sip:dialog:revision-restore|local-tag|remote-a": {
+            "call_id": "revision-restore",
+            "from_tag": "local-tag",
+            "to_tag": "remote-a",
+            "state": "confirmed",
+            "persist_revision": 41,
+        }
+    }
+
+    class FakeRedis:
+        async def scan(self, cursor, match, count):
+            return (0, list(snapshots)) if cursor == 0 else (0, [])
+
+        async def get(self, key):
+            return json.dumps(snapshots[key])
+
+    monkeypatch.setattr(manager, "_get_redis", lambda: FakeRedis())
+    await manager.restore_from_redis()
+    dialog = await manager.get_dialog("revision-restore", "local-tag", "remote-a")
+    snapshot = manager._snapshot_dialog(dialog)
+
+    assert snapshot["persist_revision"] == 42
