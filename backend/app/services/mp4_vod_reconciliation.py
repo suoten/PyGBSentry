@@ -173,9 +173,8 @@ def build_mp4_vod_reconciliation_report(
 
             with os.scandir(tenant_dir) as entries:
                 disk_names = []
+                lease_names = []
                 for entry in entries:
-                    if entry.name.endswith(".mp4.uploading"):
-                        continue
                     if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
                         items.append(
                             {
@@ -187,6 +186,9 @@ def build_mp4_vod_reconciliation_report(
                             }
                         )
                         scan_errors = True
+                        continue
+                    if entry.name.endswith(".mp4.uploading"):
+                        lease_names.append(entry.name)
                         continue
                     disk_names.append(entry.name)
             scanned_tenants.add(name)
@@ -296,6 +298,29 @@ def build_mp4_vod_reconciliation_report(
                     }
                 )
 
+        for lease_name in lease_names:
+            target_name = lease_name.removesuffix(".uploading")
+            target_relative = f"{name}/{target_name}"
+            if target_name in disk_names or target_relative in channel_by_file:
+                continue
+            lease = inspect_upload_lease(root / target_relative)
+            lease_state = lease.get("state", "uncertain")
+            items.append(
+                {
+                    "status": "active_upload" if lease_state == "active" else "uncertain",
+                    "tenant_id": name,
+                    "file_name": target_relative,
+                    "upload_state": lease_state,
+                    "upload_lease_age_seconds": lease.get("age_seconds"),
+                    "safe_to_delete": False,
+                    "reason": (
+                        "upload_lease_is_active"
+                        if lease_state == "active"
+                        else "upload_lease_requires_review"
+                    ),
+                }
+            )
+
     for relative, row in channel_by_file.items():
         name = relative.split("/", 1)[0]
         if name not in scanned_tenants:
@@ -306,9 +331,16 @@ def build_mp4_vod_reconciliation_report(
                 (playback_app, f"mp4_{getattr(row, 'id', '')}") in active_streams
                 or abs_file in active_paths
             )
+            lease = inspect_upload_lease(root / relative)
+            lease_state = lease.get("state", "uncertain")
+            status = (
+                "active_upload"
+                if lease_state == "active"
+                else ("uncertain" if lease_state in {"expired", "uncertain"} else "missing_file")
+            )
             items.append(
                 {
-                    "status": "missing_file",
+                    "status": status,
                     "channel_id": str(getattr(row, "id", "")),
                     "tenant_id": name,
                     "file_name": relative,
@@ -317,8 +349,18 @@ def build_mp4_vod_reconciliation_report(
                         if is_active
                         else ("inactive" if playback_status == "complete" else "unknown")
                     ),
+                    "upload_state": lease_state,
+                    "upload_lease_age_seconds": lease.get("age_seconds"),
                     "safe_to_delete": False,
-                    "reason": "metadata_exists_but_file_is_missing",
+                    "reason": (
+                        "upload_lease_is_active"
+                        if lease_state == "active"
+                        else (
+                            "upload_lease_requires_review"
+                            if lease_state in {"expired", "uncertain"}
+                            else "metadata_exists_but_file_is_missing"
+                        )
+                    ),
                 }
             )
 
