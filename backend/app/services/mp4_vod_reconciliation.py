@@ -62,7 +62,8 @@ def build_mp4_vod_reconciliation_report(
         try:
             tenant_names = sorted(
                 entry.name for entry in os.scandir(root)
-                if entry.is_dir(follow_symlinks=False) and _TENANT_RE.fullmatch(entry.name)
+                if _TENANT_RE.fullmatch(entry.name)
+                and (entry.is_dir(follow_symlinks=False) or entry.is_symlink())
             )
         except OSError as exc:
             return {
