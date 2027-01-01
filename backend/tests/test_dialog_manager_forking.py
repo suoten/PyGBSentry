@@ -506,6 +506,9 @@ async def test_redis_dialog_request_lock_serializes_separate_managers(monkeypatc
             self.values[key] = value
             return True
 
+        async def get(self, key):
+            return self.values.get(key)
+
         async def eval(self, script, numkeys, key, token, *args):
             if self.values.get(key) != token:
                 return 0
