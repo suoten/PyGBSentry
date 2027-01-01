@@ -50,9 +50,10 @@ class Dialog:
 class _DialogRequestLock:
     """Per-dialog local lock plus an optional Redis lease for multi-worker safety."""
 
-    def __init__(self, local_lock: asyncio.Lock, manager, redis_key: str | None):
+    def __init__(self, local_lock: asyncio.Lock, manager, dialog: Dialog, redis_key: str | None):
         self._local_lock = local_lock
         self._manager = manager
+        self._dialog = dialog
         self._redis_key = redis_key
         self._token = secrets.token_urlsafe(24) if redis_key else None
         self._renew_task: asyncio.Task | None = None
@@ -66,6 +67,7 @@ class _DialogRequestLock:
         try:
             if self._redis_key:
                 await self._acquire_redis_lease()
+                await self._manager._refresh_terminated_dialog_state(self._dialog)
                 self._owner_task = asyncio.current_task()
                 self._renew_task = asyncio.create_task(
                     self._renew_redis_lease(),
@@ -540,9 +542,12 @@ class DialogManager:
             if dialog is None:
                 return None
 
-        # Do not hold _global_lock while waiting: outbound request owners may
-        # need it for CSeq allocation, response processing, and state updates.
-        async with dialog._request_lock:
+        # Do not hold _global_lock while waiting for local or distributed locks.
+        request_lock = await self.acquire_dialog_request_lock(call_id, from_tag, to_tag)
+        if request_lock is None:
+            return dialog
+        snapshot = None
+        async with request_lock:
             async with self._global_lock:
                 current = self._dialogs.get(key)
                 if current is None and not to_tag:
@@ -554,15 +559,14 @@ class DialogManager:
                         return dialog
                     dialog.state = DialogState.TERMINATED
                     dialog.updated_at = time.time()
-                    # Cancel the Session Timer task so no later refresh starts.
                     timer_task = dialog.session_data.pop("_session_timer_task", None)
                     if timer_task is not None and not timer_task.done():
-                        try:
-                            timer_task.cancel()
-                        except Exception as _timer_cancel_err:
-                            logger.warning(f"terminate_dialog: failed to cancel session_timer task for {call_id}: {_timer_cancel_err}")
-                    self._schedule_persist(self._snapshot_dialog(dialog))
-                    return dialog
+                        timer_task.cancel()
+                    snapshot = self._snapshot_dialog(dialog)
+            # Publish the tombstone before releasing the distributed request lock.
+            if snapshot:
+                await self._persist_snapshot(snapshot)
+        return dialog
 
     # W-05 acquire_dialog_lock添加全局锁保护，与其它方法一致
     async def acquire_dialog_lock(self, call_id: str, from_tag: str, to_tag: str = "") -> asyncio.Lock | None:
@@ -588,6 +592,34 @@ class DialogManager:
                 return None
             return dialog._lock
 
+    async def _refresh_terminated_dialog_state(self, dialog: Dialog) -> None:
+        """Observe a remote worker's persisted tombstone while holding its Redis lease."""
+        if not self._redis_persist:
+            return
+        redis = self._get_redis()
+        if redis is None:
+            raise RuntimeError("Redis is unavailable while refreshing SIP dialog state")
+        redis_key = f"gb:sip:dialog:{dialog.call_id}|{dialog.from_tag}" + (
+            f"|{dialog.to_tag}" if dialog.to_tag else ""
+        )
+        try:
+            payload = await redis.get(redis_key)
+        except Exception as exc:
+            raise RuntimeError("Redis SIP dialog state refresh failed") from exc
+        if not payload:
+            return
+        try:
+            state = json.loads(payload).get("state")
+        except (TypeError, ValueError):
+            logger.warning("Ignoring malformed persisted SIP dialog snapshot")
+            return
+        if state == DialogState.TERMINATED.value:
+            async with self._global_lock:
+                if any(item is dialog for item in self._dialogs.values()):
+                    async with dialog._lock:
+                        dialog.state = DialogState.TERMINATED
+                        dialog.updated_at = time.time()
+
     async def acquire_dialog_request_lock(self, call_id: str, from_tag: str, to_tag: str = "") -> _DialogRequestLock | None:
         """Return a local lock augmented with a Redis lease in multi-worker mode."""
         key = self._key(call_id, from_tag, to_tag)
@@ -599,7 +631,7 @@ class DialogManager:
             if self._redis_persist:
                 digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
                 redis_key = f"gb:sip:dialog_request_lock:{digest}"
-            return _DialogRequestLock(dialog._request_lock, self, redis_key)
+            return _DialogRequestLock(dialog._request_lock, self, dialog, redis_key)
 
     async def next_cseq(self, call_id: str, from_tag: str, to_tag: str = "", minimum: int = 0) -> int | None:
         """Atomically allocate the next local CSeq, optionally above a known request number."""
@@ -907,9 +939,13 @@ class DialogManager:
 
         terminated: list[Dialog] = []
         for dialog in candidates:
-            # Match terminate_dialog lock ordering: never wait for a request lock
-            # while holding _global_lock.
-            async with dialog._request_lock:
+            request_lock = await self.acquire_dialog_request_lock(
+                dialog.call_id, dialog.from_tag, dialog.to_tag
+            )
+            if request_lock is None:
+                continue
+            snapshot = None
+            async with request_lock:
                 async with self._global_lock:
                     if not any(item is dialog for item in self._dialogs.values()):
                         continue
@@ -920,8 +956,10 @@ class DialogManager:
                             continue
                         dialog.state = DialogState.TERMINATED
                         dialog.updated_at = time.time()
-                        self._schedule_persist(self._snapshot_dialog(dialog))
-                        terminated.append(dialog)
+                        snapshot = self._snapshot_dialog(dialog)
+                if snapshot:
+                    await self._persist_snapshot(snapshot)
+                terminated.append(dialog)
 
         if terminated:
             logger.info(f"Terminated {len(terminated)} dialog(s) for device {gb_id}")
