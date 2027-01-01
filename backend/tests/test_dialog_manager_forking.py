@@ -1168,3 +1168,23 @@ async def test_redis_restore_does_not_publish_partial_state_on_scan_failure(monk
 
     assert await manager.find_by_call_id("partial-restore-call") == []
     assert manager._persist_revisions == {}
+
+
+@pytest.mark.asyncio
+async def test_dialog_eviction_persists_newer_tombstone(monkeypatch):
+    manager = DialogManager()
+    manager._redis_persist = True
+    snapshots = []
+    monkeypatch.setattr(manager, "_schedule_persist", snapshots.append)
+
+    dialog = await manager.create_dialog("evicted-call", "local-tag")
+    assert snapshots[-1]["state"] == DialogState.EARLY.value
+    first_revision = snapshots[-1]["persist_revision"]
+
+    dialog.updated_at = 0
+    await manager._evict_oldest()
+
+    assert await manager.find_by_call_id("evicted-call") == []
+    assert dialog.state is DialogState.TERMINATED
+    assert snapshots[-1]["state"] == DialogState.TERMINATED.value
+    assert snapshots[-1]["persist_revision"] > first_revision
