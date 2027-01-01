@@ -446,3 +446,47 @@ class TestDialogRouteHelpers:
             "UDP",
         )
         assert _sip_uri_target("sips:proxy@example.com") is None
+
+
+class TestDialogRoutePlan:
+    def test_uac_route_set_reverses_record_route_order(self):
+        from app.sip.invite import _uac_route_set
+
+        record_route = (
+            '<sip:edge.example;lr>, <sip:core.example;lr>'
+        )
+        assert _uac_route_set(record_route) == [
+            "<sip:core.example;lr>",
+            "<sip:edge.example;lr>",
+        ]
+
+    def test_loose_route_keeps_remote_target_as_request_uri(self):
+        from app.sip.invite import _dialog_route_plan
+
+        request_uri, route_header, next_hop = _dialog_route_plan(
+            "sip:device@example.net",
+            ["<sip:proxy.example;lr>", "<sip:edge.example;lr>"],
+        )
+        assert request_uri == "sip:device@example.net"
+        assert route_header == "<sip:proxy.example;lr>, <sip:edge.example;lr>"
+        assert next_hop == "sip:proxy.example;lr"
+
+    def test_strict_route_moves_remote_target_to_route_tail(self):
+        from app.sip.invite import _dialog_route_plan
+
+        request_uri, route_header, next_hop = _dialog_route_plan(
+            "sip:device@example.net",
+            ["<sip:strict-proxy.example>", "<sip:loose-edge.example;lr>"],
+        )
+        assert request_uri == "sip:strict-proxy.example"
+        assert route_header == "<sip:loose-edge.example;lr>, <sip:device@example.net>"
+        assert next_hop == "sip:strict-proxy.example"
+
+    def test_empty_record_route_preserves_contact_as_request_uri(self):
+        from app.sip.invite import _dialog_route_plan
+
+        assert _dialog_route_plan("sip:device@example.net", []) == (
+            "sip:device@example.net",
+            "",
+            "sip:device@example.net",
+        )
