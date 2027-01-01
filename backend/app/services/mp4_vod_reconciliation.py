@@ -16,7 +16,7 @@ def _normalise_media_origin_path(value: str) -> str | None:
         return None
     parsed = urlparse(raw)
     if parsed.scheme:
-        if parsed.scheme.lower() != "file":
+        if parsed.scheme.lower() != "file" or parsed.netloc not in {"", "localhost"}:
             return None
         raw = unquote(parsed.path)
     path = Path(raw)
@@ -237,6 +237,11 @@ def build_mp4_vod_reconciliation_report(
                 )
             else:
                 row = channel_by_file[relative]
+                abs_file = str((root / relative).resolve(strict=False))
+                is_active = (
+                    (playback_app, f"mp4_{getattr(row, 'id', '')}") in active_streams
+                    or abs_file in active_paths
+                )
                 items.append(
                     {
                         "status": "consistent",
@@ -246,7 +251,7 @@ def build_mp4_vod_reconciliation_report(
                         "file_size": int(getattr(row, "file_size", 0) or 0),
                         "playback_state": (
                             "active"
-                            if (playback_app, f"mp4_{getattr(row, 'id', '')}") in active_streams
+                            if is_active
                             else ("inactive" if playback_status == "complete" else "unknown")
                         ),
                         "safe_to_delete": False,
@@ -259,6 +264,11 @@ def build_mp4_vod_reconciliation_report(
         if name not in scanned_tenants:
             continue
         if not (root / relative).is_file():
+            abs_file = str((root / relative).resolve(strict=False))
+            is_active = (
+                (playback_app, f"mp4_{getattr(row, 'id', '')}") in active_streams
+                or abs_file in active_paths
+            )
             items.append(
                 {
                     "status": "missing_file",
@@ -267,7 +277,7 @@ def build_mp4_vod_reconciliation_report(
                     "file_name": relative,
                     "playback_state": (
                         "active"
-                        if (playback_app, f"mp4_{getattr(row, 'id', '')}") in active_streams
+                        if is_active
                         else ("inactive" if playback_status == "complete" else "unknown")
                     ),
                     "safe_to_delete": False,
