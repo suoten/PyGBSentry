@@ -45,8 +45,14 @@ def test_reconciliation_marks_untracked_mp4_as_non_actionable_orphan(tmp_path):
 
     orphan = next(item for item in report["items"] if item["status"] == "orphan_candidate")
     assert orphan["safe_to_delete"] is False
+    assert orphan["file_size"] == 5
     assert orphan["candidate_key"] == build_mp4_review_candidate_key(
-        "tenant-a", "tenant-a/0123456789abcdef.mp4"
+        "tenant-a",
+        "tenant-a/0123456789abcdef.mp4",
+        file_size=orphan["file_size"],
+        file_mtime_ns=orphan["file_mtime_ns"],
+        file_device=orphan["file_device"],
+        file_inode=orphan["file_inode"],
     )
     assert orphan["playback_state"] == "inactive"
     assert "no_active_upload_lease_observed" in orphan["reason"]
