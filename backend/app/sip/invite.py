@@ -295,9 +295,10 @@ class InviteState:
             removed = self.invite_pending.pop(k, None)
             if removed:
                 ev, res = removed
-                res["ok"] = False
-                res["reason"] = "cleanup_ttl_expired"
-                ev.set()
+                if not res.get("_successful_to_tags"):
+                    res["ok"] = False
+                    res["reason"] = "cleanup_ttl_expired"
+                    ev.set()
         # 溢出清理：invite_pending 超过 max_size 时移除最旧的条目
         if len(self.invite_pending) > self.invite_pending_max_size:
             _cutoff = len(self.invite_pending) - self.invite_pending_max_size + 100
@@ -305,9 +306,10 @@ class InviteState:
                 removed = self.invite_pending.pop(k, None)
                 if removed:
                     ev, res = removed
-                    res["ok"] = False
-                    res["reason"] = "cleanup_overflow"
-                    ev.set()
+                    if not res.get("_successful_to_tags"):
+                        res["ok"] = False
+                        res["reason"] = "cleanup_overflow"
+                        ev.set()
         # 清理 invite_provisional：超过 300 秒的条目
         _provisional_ttl = 300
         stale_provisional = [k for k, v in self.invite_provisional.items() if now - v.get("timestamp", 0) > _provisional_ttl]
