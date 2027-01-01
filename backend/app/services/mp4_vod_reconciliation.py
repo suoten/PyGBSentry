@@ -44,6 +44,16 @@ def build_mp4_vod_reconciliation_report(
     Orphan candidates remain non-actionable until upload leases are also checked.
     """
     root = Path(storage_root).expanduser().resolve()
+
+    def _inspect_lease(relative_name: str) -> dict:
+        lease = _inspect_lease(relative_name)
+        if lease.get("state") != "none" and (
+            lease.get("tenant_id") != relative_name.split("/", 1)[0]
+            or lease.get("file_name") != relative_name
+        ):
+            return {"state": "uncertain", "reason": "lease_identity_mismatch", "safe_to_delete": False}
+        return lease
+
     items: list[dict] = []
     inventory = playback_inventory or {}
     playback_status = str(inventory.get("status") or "not_checked")
@@ -248,7 +258,7 @@ def build_mp4_vod_reconciliation_report(
                 else:
                     status = "orphan_candidate"
                     item_playback_state = "inactive"
-                    reason = "no_channel_metadata_or_active_media_path_match; upload_state_not_checked"
+                    reason = "no_channel_metadata_or_active_media_path_match; no_active_upload_lease_observed"
                 items.append(
                     {
                         "status": status,
@@ -303,7 +313,7 @@ def build_mp4_vod_reconciliation_report(
             target_relative = f"{name}/{target_name}"
             if target_name in disk_names or target_relative in channel_by_file:
                 continue
-            lease = inspect_upload_lease(root / target_relative)
+            lease = _inspect_lease(target_relative)
             lease_state = lease.get("state", "uncertain")
             items.append(
                 {
@@ -331,7 +341,7 @@ def build_mp4_vod_reconciliation_report(
                 (playback_app, f"mp4_{getattr(row, 'id', '')}") in active_streams
                 or abs_file in active_paths
             )
-            lease = inspect_upload_lease(root / relative)
+            lease = _inspect_lease(relative)
             lease_state = lease.get("state", "uncertain")
             status = (
                 "active_upload"
