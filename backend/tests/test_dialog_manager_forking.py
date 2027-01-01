@@ -762,3 +762,80 @@ async def test_redis_remote_cseq_validation_refreshes_and_persists_across_worker
     )
     assert persisted["remote_seq"] == 11
     assert persisted["persist_revision"] > 12
+
+
+@pytest.mark.asyncio
+async def test_cold_worker_restores_redis_dialog_before_bye_cseq_validation(monkeypatch):
+    import json
+
+    class SharedRedis:
+        def __init__(self):
+            self.values = {
+                "gb:sip:dialog:cold-worker-call|local-tag|remote-tag": json.dumps(
+                    {
+                        "persist_revision": 21,
+                        "call_id": "cold-worker-call",
+                        "from_tag": "local-tag",
+                        "to_tag": "remote-tag",
+                        "state": "confirmed",
+                        "cseq": 8,
+                        "local_seq": 8,
+                        "remote_seq": 30,
+                        "created_at": 1000.0,
+                        "updated_at": 1001.0,
+                        "remote_target": "sip:camera@192.0.2.88",
+                        "route_set": ["<sip:proxy.example;lr>"],
+                        "session_data": {"session_expires": 180},
+                        "secure": False,
+                    }
+                )
+            }
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def set(self, key, value, nx=False, ex=None):
+            if nx and key in self.values:
+                return None
+            self.values[key] = value
+            return True
+
+        async def eval(self, script, numkeys, key, *args):
+            if "EXPIRE" in script:
+                return int(self.values.get(key) == args[0])
+            if "DEL" in script:
+                if self.values.get(key) == args[0]:
+                    del self.values[key]
+                    return 1
+                return 0
+            current = self.values.get(key)
+            revision = int(args[2])
+            if current and int(json.loads(current).get("persist_revision", 0)) >= revision:
+                return 0
+            self.values[key] = args[1]
+            return 1
+
+    redis = SharedRedis()
+    manager = DialogManager()
+    manager._redis_persist = True
+    monkeypatch.setattr(manager, "_get_redis", lambda: redis)
+
+    # This manager has never seen the dialog locally; it must hydrate from Redis.
+    assert await manager.get_dialog("cold-worker-call", "local-tag", "remote-tag") is None
+    assert not await manager.update_remote_seq(
+        "cold-worker-call", "local-tag", 30, to_tag="remote-tag"
+    )
+    dialog = await manager.get_dialog("cold-worker-call", "local-tag", "remote-tag")
+    assert dialog is not None
+    assert dialog.remote_seq == 30
+    assert dialog.remote_target == "sip:camera@192.0.2.88"
+    assert dialog.route_set == ["<sip:proxy.example;lr>"]
+
+    assert await manager.update_remote_seq(
+        "cold-worker-call", "local-tag", 31, to_tag="remote-tag"
+    )
+    persisted = json.loads(
+        redis.values["gb:sip:dialog:cold-worker-call|local-tag|remote-tag"]
+    )
+    assert persisted["remote_seq"] == 31
+    assert persisted["persist_revision"] > 21
