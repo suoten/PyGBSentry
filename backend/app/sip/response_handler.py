@@ -526,7 +526,7 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
             if pending_result.get("type") == "broadcast":
                 if status_code == 200:
                     logger.info(f"[Broadcast] Device accepted broadcast INVITE, call_id={call_id}")
-                elif status_code >= 300:
+                elif status_code >= 300 and not has_successful_fork:
                     logger.warning(f"[Broadcast] Device rejected broadcast INVITE with {status_code}, call_id={call_id}")
                     # 广播被拒绝，清理StreamSession
                     try:
