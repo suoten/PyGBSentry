@@ -41,7 +41,8 @@ def build_mp4_vod_reconciliation_report(
 ) -> dict:
     """Build a read-only inventory of MP4 metadata, files, and playback state.
 
-    Orphan candidates remain non-actionable until upload leases are also checked.
+    Orphan candidates remain non-actionable: legacy upload history may be unknown,
+    and this report never authorizes deletion.
     """
     root = Path(storage_root).expanduser().resolve()
 
