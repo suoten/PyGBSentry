@@ -645,17 +645,39 @@ class DialogManager:
         except (TypeError, ValueError) as exc:
             logger.error("Refusing SIP dialog operation with malformed persisted snapshot")
             raise RuntimeError("Persisted SIP dialog snapshot is invalid") from exc
+        expected_identity = (dialog.call_id, dialog.from_tag, dialog.to_tag)
+        snapshot_identity = (
+            str(snapshot.get("call_id") or ""),
+            str(snapshot.get("from_tag") or ""),
+            str(snapshot.get("to_tag") or ""),
+        )
+        if snapshot_identity != expected_identity:
+            logger.error("Refusing SIP dialog snapshot with mismatched identity")
+            raise RuntimeError("Persisted SIP dialog snapshot identity mismatch")
+        if not isinstance(snapshot.get("route_set", []), list):
+            raise RuntimeError("Persisted SIP dialog route set is invalid")
+        if not isinstance(snapshot.get("session_data", {}), dict):
+            raise RuntimeError("Persisted SIP dialog session data is invalid")
+        try:
+            remote_revision = int(snapshot.get("persist_revision", 0) or 0)
+            remote_local_seq = int(snapshot.get("local_seq", 0) or 0)
+            remote_remote_seq = int(snapshot.get("remote_seq", 0) or 0)
+            remote_cseq = int(snapshot.get("cseq", 0) or 0)
+            remote_updated_at = float(snapshot.get("updated_at", 0) or 0)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise RuntimeError("Persisted SIP dialog counters are invalid") from exc
+        if min(remote_revision, remote_local_seq, remote_remote_seq, remote_cseq) < 0:
+            raise RuntimeError("Persisted SIP dialog counters are invalid")
         async with self._global_lock:
             if not any(item is dialog for item in self._dialogs.values()):
                 return
             async with dialog._lock:
                 revision_key = self._key(dialog.call_id, dialog.from_tag, dialog.to_tag)
-                remote_revision = int(snapshot.get("persist_revision", 0) or 0)
                 local_revision = self._persist_revisions.get(revision_key, 0)
                 self._persist_revisions[revision_key] = max(local_revision, remote_revision)
-                dialog.local_seq = max(dialog.local_seq, int(snapshot.get("local_seq", 0) or 0))
-                dialog.remote_seq = max(dialog.remote_seq, int(snapshot.get("remote_seq", 0) or 0))
-                dialog.cseq = max(dialog.cseq, int(snapshot.get("cseq", 0) or 0))
+                dialog.local_seq = max(dialog.local_seq, remote_local_seq)
+                dialog.remote_seq = max(dialog.remote_seq, remote_remote_seq)
+                dialog.cseq = max(dialog.cseq, remote_cseq)
                 if remote_revision > local_revision:
                     # The Redis lease serializes dialog writers. A newer snapshot
                     # is therefore authoritative for negotiated routing/session
@@ -672,7 +694,7 @@ class DialogManager:
                         dialog.state = DialogState.CONFIRMED
                     dialog.updated_at = max(
                         dialog.updated_at,
-                        float(snapshot.get("updated_at", 0) or 0),
+                        remote_updated_at,
                     )
 
     async def acquire_dialog_request_lock(self, call_id: str, from_tag: str, to_tag: str = "") -> _DialogRequestLock | None:
