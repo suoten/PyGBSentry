@@ -425,32 +425,40 @@ class DialogManager:
             return list(unique.values())
 
     async def terminate_dialog(self, call_id: str, from_tag: str, to_tag: str = "") -> Dialog | None:
-        """Terminate dialog."""
+        """Terminate a dialog after any in-flight outbound request has completed."""
         key = self._key(call_id, from_tag, to_tag)
-        # 持有_global_lock的同时获取dialog._lock，消除竞态窗口
         async with self._global_lock:
             dialog = self._dialogs.get(key)
             if dialog is None and not to_tag:
                 dialog = self._dialogs.get(self._key(call_id, from_tag))
-            if not dialog:
+            if dialog is None:
                 return None
-            async with dialog._lock:
-                if dialog.is_terminated():
+
+        # Do not hold _global_lock while waiting: outbound request owners may
+        # need it for CSeq allocation, response processing, and state updates.
+        async with dialog._request_lock:
+            async with self._global_lock:
+                current = self._dialogs.get(key)
+                if current is None and not to_tag:
+                    current = self._dialogs.get(self._key(call_id, from_tag))
+                if current is not dialog:
+                    return current
+                async with dialog._lock:
+                    if dialog.is_terminated():
+                        return dialog
+                    dialog.state = DialogState.TERMINATED
+                    dialog.updated_at = time.time()
+                    # Cancel the Session Timer task so no later refresh starts.
+                    timer_task = dialog.session_data.pop("_session_timer_task", None)
+                    if timer_task is not None and not timer_task.done():
+                        try:
+                            timer_task.cancel()
+                        except Exception as _timer_cancel_err:
+                            logger.warning(
+                                f"terminate_dialog: failed to cancel session_timer task for {call_id}: {_timer_cancel_err}"
+                            )
+                    self._schedule_persist(self._snapshot_dialog(dialog))
                     return dialog
-                dialog.state = DialogState.TERMINATED
-                dialog.updated_at = time.time()
-                # FIX [2026-07-17 P1]: 终止对话时取消 Session Timer 后台任务，
-                # 避免僵尸任务继续触发刷新/超时回调（RFC 4028 §9）
-                timer_task = dialog.session_data.pop("_session_timer_task", None)
-                if timer_task is not None and not timer_task.done():
-                    try:
-                        timer_task.cancel()
-                    except Exception as _timer_cancel_err:
-                        # FIX [2026-07-17 P3-9]: 描述性日志替代 "silently_swallowed_exception"
-                        logger.warning(f"terminate_dialog: failed to cancel session_timer task for {call_id}: {_timer_cancel_err}")
-                # FIX R24-SEVERE: 锁内捕获快照，锁外 fire-and-forget 持久化
-                self._schedule_persist(self._snapshot_dialog(dialog))
-                return dialog
 
     # W-05 acquire_dialog_lock添加全局锁保护，与其它方法一致
     async def acquire_dialog_lock(self, call_id: str, from_tag: str, to_tag: str = "") -> asyncio.Lock | None:
