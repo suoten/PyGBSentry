@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -128,7 +129,7 @@ async def test_playback_inventory_bounds_node_query_concurrency(monkeypatch):
             nonlocal active, maximum_active
             active += 1
             maximum_active = max(maximum_active, active)
-            await __import__("asyncio").sleep(0.01)
+            await asyncio.sleep(0.01)
             active -= 1
             return _Response()
 
