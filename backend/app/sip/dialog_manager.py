@@ -467,7 +467,7 @@ class DialogManager:
                     dialog.local_seq = data.get("local_seq", 1)
                     dialog.remote_seq = data.get("remote_seq", 0)
                     dialog.secure = data.get("secure", False)
-                    self._dialogs[dialog_key] = dialog
+                    staged_dialogs[dialog_key] = dialog
                     restored += 1
                 if cursor == 0:
                     break
@@ -486,11 +486,11 @@ class DialogManager:
                 forks = forks_by_early_key.get(early_key, [])
                 active_forks = [dialog for dialog in forks if dialog.is_confirmed() and not dialog.is_terminated()]
                 if active_forks:
-                    self._dialogs[early_key] = active_forks[0]
+                    staged_dialogs.setdefault(early_key, active_forks[0])
                 elif early_key in terminated_fork_groups:
                     # A stale pre-confirmation snapshot must not resurrect a
                     # call after every persisted fork has been terminated.
-                    self._dialogs.pop(early_key, None)
+                    staged_dialogs.pop(early_key, None)
 
             # Publish only after the complete Redis scan succeeds. A failed
             # scan must not leave a partially restored in-memory dialog table.
