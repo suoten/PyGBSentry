@@ -452,8 +452,9 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
                     req.uri = f"sip:{addr[0]}:{addr[1]}"
 
         # A 2xx ACK is a separate transaction. Build its request URI and
-        # Route header from this fork's Contact and response Record-Route
-        # (the UAC route set is the reverse of the response order).
+        # Route header from this fork's Contact and response Record-Route.
+        ack_send_addr, ack_send_proto, ack_send_transport = addr, proto, transport
+        ack_route_ready = True
         if 200 <= status_code < 300:
             remote_target = invite_module._sip_name_addr_uri(contact or "")
             record_route = message.get_header("Record-Route") or ""
@@ -463,13 +464,33 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
                 req.uri = ack_uri
                 if ack_route:
                     req.headers["Route"] = ack_route
-                if next_hop_uri:
-                    next_hop = invite_module._sip_uri_target(next_hop_uri)
-                    if next_hop and (next_hop[0], next_hop[1]) != (addr[0], addr[1]):
-                        logger.debug(
-                            f"2xx ACK route next hop {next_hop[0]}:{next_hop[1]} "
-                            f"differs from response source {addr[0]}:{addr[1]} for Call-ID={call_id}"
+                next_hop = invite_module._sip_uri_target(next_hop_uri) if next_hop_uri else None
+                if next_hop is None:
+                    logger.warning(f"2xx ACK has unsupported next hop {next_hop_uri!r} for Call-ID={call_id}")
+                    ack_route_ready = False
+                elif (next_hop[0], next_hop[1], next_hop[2]) != (addr[0], addr[1], proto):
+                    inviter = invite_module.sip_invite
+                    sip_server = getattr(inviter, "sip_server", None) if inviter else None
+                    if sip_server is None:
+                        logger.warning(
+                            f"2xx ACK cannot resolve route transport for {next_hop[0]}:{next_hop[1]}/{next_hop[2]} "
+                            f"Call-ID={call_id}"
                         )
+                        ack_route_ready = False
+                    else:
+                        try:
+                            routed_transport = sip_server.get_transport(*next_hop)
+                            if not routed_transport:
+                                raise RuntimeError("no transport available")
+                            ack_send_addr = (next_hop[0], next_hop[1])
+                            ack_send_proto = next_hop[2]
+                            ack_send_transport = routed_transport
+                        except Exception as route_err:
+                            logger.warning(
+                                f"2xx ACK failed to acquire route transport for {next_hop[0]}:{next_hop[1]}/{next_hop[2]} "
+                                f"Call-ID={call_id}: {route_err}"
+                            )
+                            ack_route_ready = False
 
         req.version = "SIP/2.0"
 
@@ -487,7 +508,9 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
             if not any(p.lower().startswith("branch=") for p in new_via_parts):
                 new_branch = f"z9hG4bK{secrets.token_hex(8)}"
                 new_via_parts.append(f"branch={new_branch}")
-            req.headers["Via"] = ";".join(new_via_parts)
+            req.headers["Via"] = ";".join(new_via_parts).replace(
+                f"SIP/2.0/{proto} ", f"SIP/2.0/{ack_send_proto} ", 1
+            )
         else:
             req.headers["Via"] = via_header
 
@@ -506,7 +529,12 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
         try:
             # R24-07: tx_manager 之前被导入但从未实际使用（死代码），
             # 2xx/非2xx ACK 均直接 send_sip_bytes（RFC 3261 §13.2.2.4），并检查返回值
-            sent_ok = await send_sip_bytes(proto, transport, addr, data)
+            if ack_route_ready:
+                sent_ok = await send_sip_bytes(
+                    ack_send_proto, ack_send_transport, ack_send_addr, data
+                )
+            else:
+                sent_ok = False
             if not sent_ok:
                 logger.warning(f"ACK send_sip_bytes returned False for call_id={call_id}, status={status_code}")
         except Exception as e:
