@@ -101,15 +101,17 @@ async def test_review_table_rejects_non_candidate_status(db_session):
 
 
 async def test_review_list_is_tenant_scoped(db_session):
+    import uuid
     from types import SimpleNamespace
 
     from app.api.v1.endpoints.mp4_vod_review import list_reviews
     from app.models.mp4_vod_review import Mp4VodReconciliationReview
 
+    candidate_key = uuid.uuid4().hex * 2
     for tenant in ("tenant-a", "tenant-b"):
         db_session.add(
             Mp4VodReconciliationReview(
-                candidate_key=(tenant[0] * 64),
+                candidate_key=candidate_key,
                 tenant_id=tenant,
                 file_name=f"{tenant}/0123456789abcdef.mp4",
                 candidate_status="orphan_candidate",
@@ -124,7 +126,7 @@ async def test_review_list_is_tenant_scoped(db_session):
 
     response = await list_reviews(
         tenant_id=None,
-        candidate_key=None,
+        candidate_key=candidate_key,
         page=1,
         page_size=50,
         db=db_session,
@@ -149,6 +151,7 @@ async def test_review_submission_revalidates_candidate_and_records_reviewer(
     tenant_id = "tenant-a"
     file_name = "tenant-a/0123456789abcdef.mp4"
     candidate_key = build_mp4_review_candidate_key(tenant_id, file_name)
+
     async def fake_current_report(db, user):
         return _completed_report(tenant_id, file_name)
 
