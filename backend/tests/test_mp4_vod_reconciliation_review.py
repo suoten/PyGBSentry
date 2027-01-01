@@ -96,3 +96,95 @@ async def test_review_table_rejects_non_candidate_status(db_session):
     with pytest.raises(IntegrityError):
         await db_session.commit()
     await db_session.rollback()
+
+
+async def test_review_list_is_tenant_scoped(db_session):
+    from types import SimpleNamespace
+
+    from app.api.v1.endpoints.mp4_vod_review import list_reviews
+    from app.models.mp4_vod_review import Mp4VodReconciliationReview
+
+    for tenant in ("tenant-a", "tenant-b"):
+        db_session.add(
+            Mp4VodReconciliationReview(
+                candidate_key=(tenant[0] * 64),
+                tenant_id=tenant,
+                file_name=f"{tenant}/0123456789abcdef.mp4",
+                candidate_status="orphan_candidate",
+                decision="needs_investigation",
+                reason="Awaiting second review",
+                reviewer_id="reviewer-1",
+                reviewer_username="reviewer",
+                candidate_snapshot="{}",
+            )
+        )
+    await db_session.commit()
+
+    response = await list_reviews(
+        tenant_id=None,
+        candidate_key=None,
+        page=1,
+        page_size=50,
+        db=db_session,
+        current_user=SimpleNamespace(
+            is_superuser=False, tenant_id="tenant-a"
+        ),
+    )
+    assert response["total"] == 1
+    assert {item["tenant_id"] for item in response["items"]} == {"tenant-a"}
+    assert response["deletion_authorized"] is False
+
+
+async def test_review_submission_revalidates_candidate_and_records_reviewer(
+    db_session, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from app.api.v1.endpoints import mp4_vod_review
+    from app.api.v1.endpoints.mp4_vod_review import Mp4VodReviewCreate, create_review
+    from app.services.mp4_vod_reconciliation_review import build_mp4_review_candidate_key
+
+    tenant_id = "tenant-a"
+    file_name = "tenant-a/0123456789abcdef.mp4"
+    candidate_key = build_mp4_review_candidate_key(tenant_id, file_name)
+    monkeypatch.setattr(
+        mp4_vod_review,
+        "_current_report",
+        lambda db, user: _completed_report(
+            tenant_id, file_name
+        ),
+    )
+    response = await create_review(
+        Mp4VodReviewCreate(
+            candidate_key=candidate_key,
+            decision="confirmed_orphan",
+            reason="Storage and playback checks completed",
+        ),
+        db=db_session,
+        current_user=SimpleNamespace(
+            is_superuser=False,
+            tenant_id=tenant_id,
+            id="reviewer-id",
+            username="reviewer",
+        ),
+    )
+    assert response["decision"] == "confirmed_orphan"
+    assert response["reviewer_id"] == "reviewer-id"
+    assert response["deletion_authorized"] is False
+
+
+def _completed_report(tenant_id, file_name):
+    return {
+        "scan_status": "complete",
+        "playback_state": "complete",
+        "items": [
+            {
+                "status": "orphan_candidate",
+                "tenant_id": tenant_id,
+                "file_name": file_name,
+                "safe_to_delete": False,
+                "playback_state": "inactive",
+                "reason": "no active lease or playback",
+            }
+        ],
+    }
