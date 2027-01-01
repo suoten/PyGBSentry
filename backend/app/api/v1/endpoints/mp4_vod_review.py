@@ -408,14 +408,25 @@ async def list_deletion_approval_requests(
     total = int(count_result.scalar() or 0)
     rows_result = await db.execute(stmt.order_by(desc(Mp4VodDeletionApprovalRequest.created_at)).offset((page - 1) * page_size).limit(page_size))
     rows = rows_result.scalars().all()
-    items = []
-    for row in rows:
+    events_by_request: dict[str, list[Mp4VodDeletionApprovalEvent]] = {}
+    if rows:
         events_result = await db.execute(
             select(Mp4VodDeletionApprovalEvent)
-            .where(Mp4VodDeletionApprovalEvent.request_id == row.id)
-            .order_by(Mp4VodDeletionApprovalEvent.created_at.asc())
+            .where(
+                Mp4VodDeletionApprovalEvent.request_id.in_([row.id for row in rows])
+            )
+            .order_by(
+                Mp4VodDeletionApprovalEvent.request_id.asc(),
+                Mp4VodDeletionApprovalEvent.created_at.asc(),
+            )
         )
-        items.append(_approval_request_to_dict(row, events_result.scalars().all()))
+        for event in events_result.scalars().all():
+            events_by_request.setdefault(event.request_id, []).append(event)
+
+    items = [
+        _approval_request_to_dict(row, events_by_request.get(row.id, []))
+        for row in rows
+    ]
 
     return {
         "total": total,
