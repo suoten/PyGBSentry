@@ -10,6 +10,7 @@ Covers four core scenarios required by the PyGBSentry Session Timer spec:
 import asyncio
 import os
 import unittest
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 # Ensure real app.core.config is loaded with test env (matches conftest.py pattern)
@@ -466,3 +467,23 @@ class TestForkedInviteResponseLifecycle(unittest.TestCase):
                 self.assertIn(call_id, invite_module.invite_state.invite_pending)
         finally:
             invite_module.invite_state.invite_pending.pop(call_id, None)
+
+
+    def test_pending_cleanup_does_not_turn_successful_fork_into_failure(self):
+        from app.sip.invite import InviteState
+
+        state = InviteState()
+        event = asyncio.Event()
+        event.set()
+        result = {
+            "created_at": time.time() - 301,
+            "ok": True,
+            "_successful_to_tags": {"remote-a"},
+        }
+        state.invite_pending["fork-cleanup-success"] = (event, result)
+
+        state.cleanup()
+
+        self.assertNotIn("fork-cleanup-success", state.invite_pending)
+        self.assertTrue(result["ok"])
+        self.assertNotEqual(result.get("reason"), "cleanup_ttl_expired")
