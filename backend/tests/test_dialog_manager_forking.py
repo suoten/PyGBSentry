@@ -627,3 +627,56 @@ async def test_redis_dialog_cseq_allocation_fails_closed_when_persistence_unavai
 
     # The unpersisted number is consumed locally and is never returned for use.
     assert dialog.cseq == 2
+
+
+@pytest.mark.asyncio
+async def test_dialog_target_and_session_updates_can_wait_for_redis_persistence(monkeypatch):
+    import json
+
+    class SnapshotRedis:
+        def __init__(self):
+            self.values = {}
+
+        async def eval(self, script, numkeys, key, ttl, payload, revision):
+            current = self.values.get(key)
+            if current and json.loads(current).get("persist_revision", 0) >= int(revision):
+                return 0
+            self.values[key] = payload
+            return 1
+
+        async def get(self, key):
+            return self.values.get(key)
+
+    redis = SnapshotRedis()
+    manager = DialogManager()
+    manager._redis_persist = True
+    monkeypatch.setattr(manager, "_get_redis", lambda: redis)
+    dialog = await manager.create_dialog("sync-refresh-call", "local-tag")
+    await manager.confirm_dialog("sync-refresh-call", "local-tag", "remote-tag")
+
+    assert await manager.update_remote_target(
+        "sync-refresh-call",
+        "local-tag",
+        "sip:device@192.0.2.20",
+        "remote-tag",
+        persist_immediately=True,
+    )
+    target_snapshot = json.loads(
+        redis.values["gb:sip:dialog:sync-refresh-call|local-tag|remote-tag"]
+    )
+    assert target_snapshot["remote_target"] == "sip:device@192.0.2.20"
+
+    await manager.update_session_data(
+        "sync-refresh-call",
+        "local-tag",
+        {"session_expires": 180, "session_refresher": "uac"},
+        "remote-tag",
+        persist_immediately=True,
+    )
+    session_snapshot = json.loads(
+        redis.values["gb:sip:dialog:sync-refresh-call|local-tag|remote-tag"]
+    )
+    assert session_snapshot["session_data"]["session_expires"] == 180
+    assert session_snapshot["session_data"]["session_refresher"] == "uac"
+    assert session_snapshot["persist_revision"] > target_snapshot["persist_revision"]
+    assert dialog.remote_target == "sip:device@192.0.2.20"
