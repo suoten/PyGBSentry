@@ -706,6 +706,15 @@ def _finish_vod_mp4_upload(output, path: str, *, remove: bool = False) -> None:
                 pass
 
 
+def _remove_vod_mp4_file(path: str) -> bool:
+    """Remove a VOD MP4 file, treating an already-missing file as an idempotent success."""
+    try:
+        _os.remove(path)
+    except FileNotFoundError:
+        return False
+    return True
+
+
 @router.post("/vod/mp4-channels", tags=["vod"])
 async def create_mp4_vod_channel(
     request: Request = None,
@@ -851,12 +860,18 @@ async def delete_mp4_vod_channel(
     except Exception as e:
         logger.debug(f"[Mp4Vod] stop stream on delete failed (non-fatal): {e}")
 
+    abs_path = _vod_mp4_abs_path(str(row.tenant_id or "default"), row.file_name)
     try:
-        abs_path = _vod_mp4_abs_path(str(row.tenant_id or "default"), row.file_name)
-        if _os.path.exists(abs_path):
-            _os.remove(abs_path)
-    except Exception as e:
-        logger.warning(f"[Mp4Vod] remove file failed: {e}")
+        await asyncio.to_thread(_remove_vod_mp4_file, abs_path)
+    except OSError as e:
+        # Keep the channel metadata when the file could not be removed. This
+        # leaves the failed deletion visible and retryable instead of silently
+        # orphaning an untracked tenant-owned file.
+        logger.error(f"[Mp4Vod] remove file failed; channel metadata retained: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to remove MP4 file; channel was not deleted",
+        ) from e
 
     await db.delete(row)
     await db.commit()
