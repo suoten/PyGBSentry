@@ -1437,6 +1437,28 @@ class SipInvite:
             return False
 
     async def send_bye(self, asset, stream_session, channel_id: str, wait_response: bool = True, timeout_seconds: float = 5.0) -> bool:
+        """Serialize BYE against other outbound in-dialog requests for this fork."""
+        call_id = str(getattr(stream_session, "call_id", "") or "").strip()
+        from_tag = str(getattr(stream_session, "from_tag", "") or "").strip()
+        to_tag = str(getattr(stream_session, "to_tag", "") or "").strip()
+        dialog = await dialog_manager.get_dialog(call_id, from_tag, to_tag) if call_id and from_tag else None
+        if dialog is None:
+            return await self._send_bye_locked(
+                asset, stream_session, channel_id, wait_response, timeout_seconds
+            )
+        request_lock = await dialog_manager.acquire_dialog_request_lock(call_id, from_tag, to_tag)
+        if request_lock is None:
+            logger.info(f"[SipInvite BYE] Refusing BYE for terminated dialog call_id={call_id} to_tag={to_tag}")
+            return False
+        async with request_lock:
+            current = await dialog_manager.get_dialog(call_id, from_tag, to_tag)
+            if current is None or current.is_terminated():
+                return False
+            return await self._send_bye_locked(
+                asset, stream_session, channel_id, wait_response, timeout_seconds
+            )
+
+    async def _send_bye_locked(self, asset, stream_session, channel_id: str, wait_response: bool = True, timeout_seconds: float = 5.0) -> bool:
         """
         发送 INVITE 会话的 BYE 请求（用于复用会话前先关闭旧会话）。
 
@@ -1503,6 +1525,11 @@ class SipInvite:
         last_session_cseq = int(getattr(stream_session, "cseq", 1) or 1)
         cseq = await dialog_manager.next_cseq(call_id, from_tag, to_tag, minimum=last_session_cseq)
         if cseq is None:
+            if dialog is not None:
+                # An existing dialog that cannot allocate CSeq is terminated;
+                # never fall back to a stale database sequence in this case.
+                logger.info(f"[SipInvite BYE] Refusing BYE for inactive dialog call_id={call_id}")
+                return False
             # Compatibility for sessions whose in-memory Dialog has not been restored.
             cseq = last_session_cseq + 1
         try:
@@ -3057,6 +3084,24 @@ class SipInvite:
         }
 
     async def send_session_refresh_reinvite(self, dialog) -> bool:
+        """Serialize Session refresh against BYE and other local in-dialog requests."""
+        call_id = str(getattr(dialog, "call_id", "") or "").strip()
+        from_tag = str(getattr(dialog, "from_tag", "") or "").strip()
+        to_tag = str(getattr(dialog, "to_tag", "") or "").strip()
+        if not call_id or not from_tag:
+            logger.warning("send_session_refresh_reinvite: missing call_id/from_tag for dialog")
+            return False
+        request_lock = await dialog_manager.acquire_dialog_request_lock(call_id, from_tag, to_tag)
+        if request_lock is None:
+            logger.debug(f"send_session_refresh_reinvite: dialog is no longer active call_id={call_id} to_tag={to_tag}")
+            return False
+        async with request_lock:
+            current = await dialog_manager.get_dialog(call_id, from_tag, to_tag)
+            if current is None or current.is_terminated():
+                return False
+            return await self._send_session_refresh_reinvite_locked(current)
+
+    async def _send_session_refresh_reinvite_locked(self, dialog) -> bool:
         """发送会话内 re-INVITE 进行 Session Timer 保活（RFC 4028）。
 
         在已确认的 dialog 内发送 re-INVITE，复用原 Call-ID、From tag、To tag，
