@@ -342,3 +342,33 @@ def test_reconciliation_keeps_expired_upload_lease_uncertain(tmp_path):
     assert report["items"][0]["status"] == "uncertain"
     assert report["items"][0]["upload_state"] == "expired"
     assert report["items"][0]["safe_to_delete"] is False
+
+
+def test_reconciliation_rejects_upload_lease_for_another_file(tmp_path):
+    import json
+
+    from app.services.mp4_vod_upload_lease import create_upload_lease, lease_path_for_file
+
+    tenant = tmp_path / "tenant-a"
+    tenant.mkdir()
+    media_file = tenant / "0123456789abcdef.mp4"
+    media_file.write_bytes(b"partial")
+    marker = create_upload_lease(
+        media_file,
+        tenant_id="tenant-a",
+        file_name="tenant-a/0123456789abcdef.mp4",
+    )
+    payload = json.loads(marker.read_text(encoding="utf-8"))
+    payload["file_name"] = "tenant-a/ffffffffffffffff.mp4"
+    marker.write_text(json.dumps(payload), encoding="utf-8")
+
+    report = build_mp4_vod_reconciliation_report(
+        [],
+        str(tmp_path),
+        tenant_id="tenant-a",
+        playback_inventory={"status": "complete", "app": "vod", "nodes": [], "media": []},
+    )
+
+    assert report["items"][0]["status"] == "uncertain"
+    assert report["items"][0]["upload_state"] == "uncertain"
+    assert report["items"][0]["safe_to_delete"] is False
