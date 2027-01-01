@@ -6,36 +6,55 @@ from app.services.mp4_vod_reconciliation_review import (
 )
 
 
+FILE_IDENTITY = {
+    "file_size": 123,
+    "file_mtime_ns": 456,
+    "file_device": 7,
+    "file_inode": 890,
+}
+
+
+def _candidate_key(tenant_id="tenant-a", file_name="tenant-a/0123456789abcdef.mp4", **identity):
+    return build_mp4_review_candidate_key(
+        tenant_id, file_name, **(identity or FILE_IDENTITY)
+    )
+
+
 def test_candidate_key_is_stable_and_tenant_scoped():
-    first = build_mp4_review_candidate_key("tenant-a", "tenant-a/0123456789abcdef.mp4")
-    assert first == build_mp4_review_candidate_key(
-        "tenant-a", "tenant-a/0123456789abcdef.mp4"
-    )
-    assert first != build_mp4_review_candidate_key(
-        "tenant-b", "tenant-a/0123456789abcdef.mp4"
-    )
+    first = _candidate_key()
+    assert first == _candidate_key()
+    assert first != _candidate_key(tenant_id="tenant-b")
+    assert first != _candidate_key(**{**FILE_IDENTITY, "file_size": 124})
+    assert first != _candidate_key(**{**FILE_IDENTITY, "file_inode": 891})
 
 
-def test_candidate_key_rejects_unsafe_relative_paths():
+def test_candidate_key_rejects_unsafe_relative_paths_and_identity():
     import pytest
 
     with pytest.raises(ValueError):
-        build_mp4_review_candidate_key("tenant-a", "../secret.mp4")
+        _candidate_key(file_name="../secret.mp4")
     with pytest.raises(ValueError):
-        build_mp4_review_candidate_key("tenant-a", "/absolute/file.mp4")
+        _candidate_key(file_name="/absolute/file.mp4")
+    with pytest.raises(ValueError):
+        _candidate_key(**{**FILE_IDENTITY, "file_inode": -1})
 
 
 def test_only_current_non_deletable_orphan_candidates_can_be_reviewed():
-    key = build_mp4_review_candidate_key("tenant-a", "tenant-a/0123456789abcdef.mp4")
+    key = _candidate_key()
     item = {
         "status": "orphan_candidate",
         "tenant_id": "tenant-a",
         "file_name": "tenant-a/0123456789abcdef.mp4",
         "safe_to_delete": False,
+        **FILE_IDENTITY,
     }
     assert validate_mp4_review_candidate(item, key)
     assert not validate_mp4_review_candidate({**item, "status": "uncertain"}, key)
     assert not validate_mp4_review_candidate({**item, "safe_to_delete": True}, key)
+    assert not validate_mp4_review_candidate({**item, "file_inode": 891}, key)
+    assert not validate_mp4_review_candidate(
+        {key: value for key, value in item.items() if key != "file_inode"}, key
+    )
     assert not validate_mp4_review_candidate(item, "0" * 64)
 
 
@@ -150,7 +169,7 @@ async def test_review_submission_revalidates_candidate_and_records_reviewer(
 
     tenant_id = "tenant-a"
     file_name = "tenant-a/0123456789abcdef.mp4"
-    candidate_key = build_mp4_review_candidate_key(tenant_id, file_name)
+    candidate_key = _candidate_key(tenant_id, file_name)
 
     async def fake_current_report(db, user):
         return _completed_report(tenant_id, file_name)
@@ -185,6 +204,7 @@ def _completed_report(tenant_id, file_name):
                 "tenant_id": tenant_id,
                 "file_name": file_name,
                 "safe_to_delete": False,
+                **FILE_IDENTITY,
                 "playback_state": "inactive",
                 "reason": "no active lease or playback",
             }
