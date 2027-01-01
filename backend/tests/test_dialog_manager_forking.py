@@ -315,10 +315,11 @@ async def test_redis_dialog_persistence_rejects_out_of_order_snapshots(monkeypat
             return 1
 
     monkeypatch.setattr(manager, "_get_redis", lambda: FakeRedis())
-    dialog = await manager.create_dialog("revision-call", "local-tag")
+    await manager.create_dialog("revision-call", "local-tag")
+    dialog = await manager.confirm_dialog(
+        "revision-call", "local-tag", "remote-a", remote_target="sip:old-target.example"
+    )
     old_snapshot = manager._snapshot_dialog(dialog)
-    dialog.state = DialogState.CONFIRMED
-    dialog.to_tag = "remote-a"
     dialog.remote_target = "sip:new-target.example"
     new_snapshot = manager._snapshot_dialog(dialog)
 
