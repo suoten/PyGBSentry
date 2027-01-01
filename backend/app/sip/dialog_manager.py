@@ -127,6 +127,21 @@ class _DialogRequestLock:
                     self._owner_task.cancel()
                 return
 
+    async def _verify_redis_lease(self) -> None:
+        """Fail the protected operation if its Redis lease is no longer owned."""
+        if not self._redis_key or not self._lease_acquired:
+            return
+        redis = self._manager._get_redis()
+        if redis is None:
+            raise RuntimeError("Redis is unavailable while verifying SIP dialog request lock")
+        try:
+            owner = await redis.get(self._redis_key)
+        except Exception as exc:
+            raise RuntimeError("Redis SIP dialog request lock verification failed") from exc
+        if owner != self._token:
+            self._lease_acquired = False
+            raise RuntimeError("SIP dialog request lock lease was lost")
+
     async def _release_redis_lease(self) -> None:
         if not self._redis_key or not self._lease_acquired:
             return
@@ -147,13 +162,21 @@ class _DialogRequestLock:
             self._lease_acquired = False
 
     async def __aexit__(self, exc_type, exc, traceback):
+        lease_error = None
         try:
             if self._renew_task is not None:
                 self._renew_task.cancel()
                 await asyncio.gather(self._renew_task, return_exceptions=True)
+            if exc_type is None:
+                try:
+                    await self._verify_redis_lease()
+                except Exception as verify_error:
+                    lease_error = verify_error
             await self._release_redis_lease()
         finally:
             self._local_lock.release()
+        if lease_error is not None:
+            raise lease_error
         return False
 
 
