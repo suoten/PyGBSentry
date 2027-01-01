@@ -347,7 +347,7 @@ def test_reconciliation_keeps_expired_upload_lease_uncertain(tmp_path):
 def test_reconciliation_rejects_upload_lease_for_another_file(tmp_path):
     import json
 
-    from app.services.mp4_vod_upload_lease import create_upload_lease, lease_path_for_file
+    from app.services.mp4_vod_upload_lease import create_upload_lease
 
     tenant = tmp_path / "tenant-a"
     tenant.mkdir()
