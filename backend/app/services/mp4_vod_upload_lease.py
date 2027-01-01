@@ -24,10 +24,17 @@ def lease_path_for_file(file_path: str | os.PathLike[str]) -> Path:
 
 
 def _read_regular_lease(path: Path) -> dict[str, Any]:
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError("lease_not_regular_file")
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    flags = os.O_RDONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags)
+    with os.fdopen(fd, "r", encoding="utf-8") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("lease_not_regular_file")
+        raw = stream.read(16_385)
+    if len(raw) > 16_384:
+        raise ValueError("lease_payload_too_large")
+    payload = json.loads(raw)
     if not isinstance(payload, dict):
         raise ValueError("lease_payload_invalid")
     required = ("upload_id", "tenant_id", "file_name", "created_at", "heartbeat_at")
