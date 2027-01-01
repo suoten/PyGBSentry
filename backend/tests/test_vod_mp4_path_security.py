@@ -223,6 +223,9 @@ async def test_mp4_upload_does_not_publish_metadata_when_finalize_fails(tmp_path
     assert exc.value.status_code == 500
     assert exc.value.detail == "Failed to finalize MP4 upload"
     assert removed == [str(path)]
+    from app.services.mp4_vod_upload_lease import lease_path_for_file
+
+    assert not lease_path_for_file(path).exists()
     assert db.added is False
 
 
@@ -289,3 +292,6 @@ async def test_mp4_metadata_failure_logs_file_cleanup_error_without_masking(
     assert isinstance(exc.value.__cause__, RuntimeError)
     assert len(errors) == 1
     assert "failed to remove upload after metadata commit failure" in errors[0][0]
+    from app.services.mp4_vod_upload_lease import lease_path_for_file
+
+    assert lease_path_for_file(path).exists()
