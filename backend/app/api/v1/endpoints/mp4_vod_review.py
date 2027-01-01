@@ -1,3 +1,4 @@
+# fmt: off
 from __future__ import annotations
 
 import asyncio
@@ -168,3 +169,4 @@ async def list_reviews(
         "items": [_review_to_dict(row) for row in rows],
         "deletion_authorized": False,
     }
+# fmt: on
