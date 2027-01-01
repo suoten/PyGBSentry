@@ -408,24 +408,21 @@ async def list_deletion_approval_requests(
 
     count_result = await db.execute(select(func.count()).select_from(stmt.subquery()))
     total = int(count_result.scalar() or 0)
-    rows_result = await db.execute(
-        stmt.order_by(desc(Mp4VodDeletionApprovalRequest.created_at))
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    )
+    stmt = stmt.order_by(desc(Mp4VodDeletionApprovalRequest.created_at))
+    stmt = stmt.offset((page - 1) * page_size)
+    stmt = stmt.limit(page_size)
+    rows_result = await db.execute(stmt)
     rows = rows_result.scalars().all()
     events_by_request: dict[str, list[Mp4VodDeletionApprovalEvent]] = {}
     if rows:
-        events_result = await db.execute(
-            select(Mp4VodDeletionApprovalEvent)
-            .where(
-                Mp4VodDeletionApprovalEvent.request_id.in_([row.id for row in rows])
-            )
-            .order_by(
-                Mp4VodDeletionApprovalEvent.request_id.asc(),
-                Mp4VodDeletionApprovalEvent.created_at.asc(),
-            )
+        event_stmt = select(Mp4VodDeletionApprovalEvent).where(
+            Mp4VodDeletionApprovalEvent.request_id.in_([row.id for row in rows])
         )
+        event_stmt = event_stmt.order_by(
+            Mp4VodDeletionApprovalEvent.request_id.asc(),
+            Mp4VodDeletionApprovalEvent.created_at.asc(),
+        )
+        events_result = await db.execute(event_stmt)
         for event in events_result.scalars().all():
             events_by_request.setdefault(event.request_id, []).append(event)
 
