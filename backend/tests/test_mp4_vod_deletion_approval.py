@@ -17,6 +17,7 @@ async def _request(db, **overrides):
         tenant_id="tenant-a",
         file_name="tenant-a/video.mp4",
         candidate_snapshot='{"file_inode": 10}',
+        request_reason="Original cleanup justification",
         requester_id="requester",
         requester_username="requester",
         **overrides,
@@ -29,6 +30,7 @@ async def _request(db, **overrides):
 
 async def test_two_distinct_non_requesters_are_required_and_never_authorize_deletion(db_session):
     request = await _request(db_session)
+    assert request.request_reason == "Original cleanup justification"
     first = await record_mp4_deletion_approval(
         db_session, request.id, tenant_id="tenant-a", approver_id="reviewer-a",
         approver_username="Reviewer A", decision="approve", reason="Verified current evidence",

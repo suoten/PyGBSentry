@@ -19,7 +19,7 @@ An `approved` request means only that the governance threshold was met. It is no
 
 All routes are mounted below `/api/v1/vod/mp4-reconciliation` and require `devices.manage`.
 
-- `POST /deletion-approval-requests`: create a request using `candidate_key` and a meaningful `reason`.
+- `POST /deletion-approval-requests`: create a request using `candidate_key` and a meaningful `reason`; the requester justification is persisted and returned with the request.
 - `GET /deletion-approval-requests`: list tenant-scoped requests and append-only approval events.
 - `POST /deletion-approval-requests/{request_id}/approvals`: submit `approve` or `reject` with a meaningful reason.
 
