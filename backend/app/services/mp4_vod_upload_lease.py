@@ -38,7 +38,10 @@ def _read_regular_lease(path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("lease_payload_invalid")
     required = ("upload_id", "tenant_id", "file_name", "created_at", "heartbeat_at")
-    if any(not isinstance(payload.get(key), str) or not payload[key] for key in required):
+    if (
+        payload.get("version") != 1
+        or any(not isinstance(payload.get(key), str) or not payload[key] for key in required)
+    ):
         raise ValueError("lease_payload_invalid")
     return payload
 
