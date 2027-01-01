@@ -472,10 +472,7 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
                     inviter = invite_module.sip_invite
                     sip_server = getattr(inviter, "sip_server", None) if inviter else None
                     if sip_server is None:
-                        logger.warning(
-                            f"2xx ACK cannot resolve route transport for {next_hop[0]}:{next_hop[1]}/{next_hop[2]} "
-                            f"Call-ID={call_id}"
-                        )
+                        logger.warning(f"2xx ACK cannot resolve route transport for {next_hop[0]}:{next_hop[1]}/{next_hop[2]} Call-ID={call_id}")
                         ack_route_ready = False
                     else:
                         try:
@@ -508,9 +505,7 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
             if not any(p.lower().startswith("branch=") for p in new_via_parts):
                 new_branch = f"z9hG4bK{secrets.token_hex(8)}"
                 new_via_parts.append(f"branch={new_branch}")
-            req.headers["Via"] = ";".join(new_via_parts).replace(
-                f"SIP/2.0/{proto} ", f"SIP/2.0/{ack_send_proto} ", 1
-            )
+            req.headers["Via"] = ";".join(new_via_parts).replace(f"SIP/2.0/{proto} ", f"SIP/2.0/{ack_send_proto} ", 1)
         else:
             req.headers["Via"] = via_header
 
@@ -530,9 +525,7 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
             # R24-07: tx_manager 之前被导入但从未实际使用（死代码），
             # 2xx/非2xx ACK 均直接 send_sip_bytes（RFC 3261 §13.2.2.4），并检查返回值
             if ack_route_ready:
-                sent_ok = await send_sip_bytes(
-                    ack_send_proto, ack_send_transport, ack_send_addr, data
-                )
+                sent_ok = await send_sip_bytes(ack_send_proto, ack_send_transport, ack_send_addr, data)
             else:
                 sent_ok = False
             if not sent_ok:
