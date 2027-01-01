@@ -306,19 +306,20 @@ class DialogManager:
                 payload,
                 revision,
             )
-            if int(result or 0) != 1:
-                reason = (
-                    "Persisted SIP dialog snapshot is malformed"
-                    if int(result or 0) < 0
-                    else "SIP dialog snapshot revision was not persisted"
-                )
-                if raise_on_error:
-                    raise RuntimeError(reason)
-                logger.warning(reason)
         except Exception as e:
             logger.warning(f"Redis persist dialog failed: {e}")
             if raise_on_error:
                 raise RuntimeError("Redis SIP dialog state persistence failed") from e
+            return
+        if int(result or 0) != 1:
+            reason = (
+                "Persisted SIP dialog snapshot is malformed"
+                if int(result or 0) < 0
+                else "SIP dialog snapshot revision was not persisted"
+            )
+            if raise_on_error:
+                raise RuntimeError(reason)
+            logger.warning(reason)
 
     def _schedule_persist(self, snapshot: dict | None) -> None:
         """R24-02: 调度 fire-and-forget persist task（在锁内调用安全，不阻塞）。
