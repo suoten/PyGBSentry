@@ -173,6 +173,7 @@ def test_failed_upload_cleanup_attempts_remove_after_close_error(tmp_path, monke
     assert removed == [str(path)]
     assert len(errors) == 1
 
+
 @pytest.mark.asyncio
 async def test_mp4_upload_does_not_publish_metadata_when_finalize_fails(tmp_path, monkeypatch):
     from types import SimpleNamespace
