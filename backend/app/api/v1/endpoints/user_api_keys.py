@@ -79,6 +79,24 @@ async def _validate_delegated_scopes(
     )
 
 
+async def _revoke_api_key_record(
+    db: AsyncSession,
+    key_id: str,
+) -> bool:
+    """Atomically revoke an active key without overwriting its first revocation time."""
+    result = await db.execute(
+        update(UserApiKey)
+        .where(
+            UserApiKey.id == key_id,
+            UserApiKey.is_active.is_(True),
+            UserApiKey.revoked_at.is_(None),
+        )
+        .values(is_active=False, revoked_at=datetime.now(timezone.utc))
+    )
+    await db.commit()
+    return result.rowcount != 0
+
+
 def _normalize_list(value: Any) -> list[str]:
     if value is None:
         return []
@@ -368,8 +386,7 @@ async def revoke_api_key(
         )
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    await db.execute(update(UserApiKey).where(UserApiKey.id == key_id).values(is_active=False, revoked_at=datetime.now(timezone.utc)))
-    await db.commit()
+    revoked = await _revoke_api_key_record(db, key_id)
     await safe_auth_audit(
         db,
         module="users",
@@ -379,7 +396,7 @@ async def revoke_api_key(
         result="success",
         tenant_id=_audit_tid(current_user),
         status_code=200,
-        detail="ok",
+        detail="ok" if revoked else "already_revoked",
         extra_summary=(f"key_id={key_id}; key_prefix={record.key_prefix}; subject_user_id={record.user_id}"),
     )
-    return {"ok": True}
+    return {"ok": True, "already_revoked": not revoked}
