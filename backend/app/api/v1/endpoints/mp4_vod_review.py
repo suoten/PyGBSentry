@@ -413,6 +413,8 @@ async def list_deletion_approval_requests(
     stmt = stmt.limit(page_size)
     rows_result = await db.execute(stmt)
     rows = rows_result.scalars().all()
+
+    # fmt: off
     events_by_request: dict[str, list[Mp4VodDeletionApprovalEvent]] = {}
     if rows:
         event_stmt = select(Mp4VodDeletionApprovalEvent).where(
@@ -430,6 +432,7 @@ async def list_deletion_approval_requests(
         _approval_request_to_dict(row, events_by_request.get(row.id, []))
         for row in rows
     ]
+    # fmt: on
 
     return {
         "total": total,
