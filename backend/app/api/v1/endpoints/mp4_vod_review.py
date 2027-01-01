@@ -402,11 +402,17 @@ async def list_deletion_approval_requests(
         if tenant_id:
             stmt = stmt.where(Mp4VodDeletionApprovalRequest.tenant_id == tenant_id)
     else:
-        stmt = stmt.where(Mp4VodDeletionApprovalRequest.tenant_id == (current_user.tenant_id or "default"))
+        stmt = stmt.where(
+            Mp4VodDeletionApprovalRequest.tenant_id == (current_user.tenant_id or "default")
+        )
 
     count_result = await db.execute(select(func.count()).select_from(stmt.subquery()))
     total = int(count_result.scalar() or 0)
-    rows_result = await db.execute(stmt.order_by(desc(Mp4VodDeletionApprovalRequest.created_at)).offset((page - 1) * page_size).limit(page_size))
+    rows_result = await db.execute(
+        stmt.order_by(desc(Mp4VodDeletionApprovalRequest.created_at))
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
     rows = rows_result.scalars().all()
     events_by_request: dict[str, list[Mp4VodDeletionApprovalEvent]] = {}
     if rows:
