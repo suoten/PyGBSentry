@@ -513,8 +513,10 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
 
         # 广播INVITE 200 OK响应处理 — 清理pending并记录广播会话状态
         pending_entry = invite_module.invite_state.invite_pending.get(call_id)  # C-18 用get而非pop，让on_invite_response负责最终消费
+        has_successful_fork = False
         if pending_entry:
             _, pending_result = pending_entry  # C-08 _INVITE_PENDING值是tuple[Event,dict]，需解包后取dict
+            has_successful_fork = bool(pending_result.get("_successful_to_tags"))
             if pending_result.get("type") == "broadcast":
                 if status_code == 200:
                     logger.info(f"[Broadcast] Device accepted broadcast INVITE, call_id={call_id}")
@@ -542,7 +544,7 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
             contact=message.get_header("Contact") or message.get_header("m"),
         )
         # C-19 4xx-6xx错误处理 — 原elif分支因call_id非空为死代码，移入此分支
-        if status_code >= 400:
+        if status_code >= 400 and not has_successful_fork:
             # C-25 清理对讲pending条目，否则_talk_pending永不释放
             try:
                 from app.sip import talk as _talk_mod
