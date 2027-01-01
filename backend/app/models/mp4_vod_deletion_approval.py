@@ -29,6 +29,7 @@ class Mp4VodDeletionApprovalRequest(Base):
     tenant_id = Column(String(64), nullable=False)
     file_name = Column(String(256), nullable=False)
     candidate_snapshot = Column(Text, nullable=False)
+    request_reason = Column(Text, nullable=False, default="", server_default="")
     requester_id = Column(String(32), nullable=False)
     requester_username = Column(String(64), nullable=False)
     status = Column(String(16), nullable=False, default="pending", server_default="pending")
