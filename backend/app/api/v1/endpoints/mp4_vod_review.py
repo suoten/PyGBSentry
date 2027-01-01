@@ -60,6 +60,8 @@ def _review_to_dict(row: Mp4VodReconciliationReview) -> dict:
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "deletion_authorized": False,
     }
+
+
 # fmt: on
 
 
@@ -168,21 +170,13 @@ async def list_reviews(
         if tenant_id:
             stmt = stmt.where(Mp4VodReconciliationReview.tenant_id == tenant_id)
     else:
-        stmt = stmt.where(
-            Mp4VodReconciliationReview.tenant_id == (current_user.tenant_id or "default")
-        )
+        stmt = stmt.where(Mp4VodReconciliationReview.tenant_id == (current_user.tenant_id or "default"))
     if candidate_key:
         stmt = stmt.where(Mp4VodReconciliationReview.candidate_key == candidate_key)
 
-    count_result = await db.execute(
-        select(func.count()).select_from(stmt.subquery())
-    )
+    count_result = await db.execute(select(func.count()).select_from(stmt.subquery()))
     total = int(count_result.scalar() or 0)
-    rows_result = await db.execute(
-        stmt.order_by(desc(Mp4VodReconciliationReview.created_at))
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    )
+    rows_result = await db.execute(stmt.order_by(desc(Mp4VodReconciliationReview.created_at)).offset((page - 1) * page_size).limit(page_size))
     rows = rows_result.scalars().all()
     return {
         "total": total,
