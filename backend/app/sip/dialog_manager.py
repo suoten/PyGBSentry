@@ -312,11 +312,7 @@ class DialogManager:
                 raise RuntimeError("Redis SIP dialog state persistence failed") from e
             return
         if int(result or 0) != 1:
-            reason = (
-                "Persisted SIP dialog snapshot is malformed"
-                if int(result or 0) < 0
-                else "SIP dialog snapshot revision was not persisted"
-            )
+            reason = "Persisted SIP dialog snapshot is malformed" if int(result or 0) < 0 else "SIP dialog snapshot revision was not persisted"
             if raise_on_error:
                 raise RuntimeError(reason)
             logger.warning(reason)
