@@ -411,22 +411,14 @@ class DialogManager:
                         data.get("remote_seq", 0),
                         revision,
                     )
-                    if any(
-                        isinstance(value, bool) or not isinstance(value, int) or value < 0
-                        for value in counters
-                    ):
+                    if any(isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in counters):
                         logger.error("Skipping SIP dialog snapshot with invalid sequence or revision fields")
                         continue
                     timestamps = (
                         data.get("created_at", time.time()),
                         data.get("updated_at", time.time()),
                     )
-                    if any(
-                        isinstance(value, bool)
-                        or not isinstance(value, (int, float))
-                        or not math.isfinite(value)
-                        for value in timestamps
-                    ):
+                    if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) for value in timestamps):
                         logger.error("Skipping SIP dialog snapshot with invalid timestamps")
                         continue
                     if (
