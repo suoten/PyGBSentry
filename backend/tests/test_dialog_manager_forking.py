@@ -362,3 +362,22 @@ async def test_redis_restore_seeds_persist_revision_for_next_write(monkeypatch):
     snapshot = manager._snapshot_dialog(dialog)
 
     assert snapshot["persist_revision"] == 42
+
+
+@pytest.mark.asyncio
+async def test_next_cseq_rejects_terminated_dialog():
+    manager = DialogManager()
+    await manager.create_dialog("terminated-cseq", "local-tag", cseq=8)
+    dialog = await manager.confirm_dialog(
+        "terminated-cseq", "local-tag", "remote-a", cseq=8
+    )
+
+    assert await manager.next_cseq(
+        "terminated-cseq", "local-tag", "remote-a", minimum=8
+    ) == 9
+    await manager.terminate_dialog("terminated-cseq", "local-tag", "remote-a")
+
+    assert dialog.state is DialogState.TERMINATED
+    assert await manager.next_cseq(
+        "terminated-cseq", "local-tag", "remote-a", minimum=9
+    ) is None
