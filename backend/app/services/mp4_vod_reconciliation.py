@@ -9,7 +9,7 @@ _TENANT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _FILE_RE = re.compile(r"^[A-Fa-f0-9]{16}\.mp4$")
 
 
-def build_mp4_vod_reconciliation_report(
+# fmt: off\n\ndef build_mp4_vod_reconciliation_report(
     channels: Iterable[object],
     storage_root: str,
     *,
@@ -220,3 +220,4 @@ def build_mp4_vod_reconciliation_report(
             "no files may be deleted."
         ),
     }
+\n# fmt: on\n
