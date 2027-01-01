@@ -144,7 +144,7 @@ def build_mp4_vod_reconciliation_report(
                     "tenant_id": name,
                     "file_name": relative,
                     "safe_to_delete": False,
-                    "reason": "no_channel_metadata; playback_state_not_checked",
+                    "reason": "no_channel_metadata; upload_and_playback_state_not_checked",
                 })
             else:
                 row = channel_by_file[relative]
@@ -182,7 +182,7 @@ def build_mp4_vod_reconciliation_report(
         "summary": counts,
         "items": items,
         "warning": (
-            "Orphan candidates are informational only. Active ZLMediaKit playback "
-            "and upload leases have not been checked; no files may be deleted."
+            "Orphan candidates are informational only. Active uploads, upload leases, and "
+            "ZLMediaKit playback have not been checked; no files may be deleted."
         ),
     }
