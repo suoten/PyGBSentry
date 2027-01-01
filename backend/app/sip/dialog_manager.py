@@ -397,11 +397,42 @@ class DialogManager:
                     if key != expected_key:
                         logger.error("Skipping SIP dialog snapshot whose Redis key does not match its identity")
                         continue
-                    state_str = data.get("state", "early")
+                    state_str = data.get("state")
                     try:
                         state = DialogState(state_str)
-                    except ValueError:
-                        state = DialogState.EARLY
+                    except (TypeError, ValueError):
+                        logger.error("Skipping SIP dialog snapshot with an invalid state")
+                        continue
+                    revision = data.get("persist_revision", 0)
+                    counters = (
+                        data.get("cseq", 1),
+                        data.get("local_seq", 1),
+                        data.get("remote_seq", 0),
+                        revision,
+                    )
+                    if any(
+                        isinstance(value, bool) or not isinstance(value, int) or value < 0
+                        for value in counters
+                    ):
+                        logger.error("Skipping SIP dialog snapshot with invalid sequence or revision fields")
+                        continue
+                    timestamps = (data.get("created_at"), data.get("updated_at"))
+                    if any(
+                        isinstance(value, bool)
+                        or not isinstance(value, (int, float))
+                        or not math.isfinite(value)
+                        for value in timestamps
+                    ):
+                        logger.error("Skipping SIP dialog snapshot with invalid timestamps")
+                        continue
+                    if (
+                        not isinstance(data.get("route_set", []), list)
+                        or not isinstance(data.get("session_data", {}), dict)
+                        or not isinstance(data.get("remote_target", ""), str)
+                        or not isinstance(data.get("secure", False), bool)
+                    ):
+                        logger.error("Skipping SIP dialog snapshot with invalid structured fields")
+                        continue
                     # Skip terminated dialogs during restore, but remember
                     # terminated fork groups so stale early snapshots cannot revive them.
                     if state == DialogState.TERMINATED:
@@ -412,7 +443,7 @@ class DialogManager:
                         revision_key = self._key(call_id, from_tag, data.get("to_tag", ""))
                         self._persist_revisions[revision_key] = max(
                             self._persist_revisions.get(revision_key, 0),
-                            int(data.get("persist_revision", 0) or 0),
+                            revision,
                         )
                         continue
                     dialog_key = self._key(call_id, from_tag, data.get("to_tag", ""))
