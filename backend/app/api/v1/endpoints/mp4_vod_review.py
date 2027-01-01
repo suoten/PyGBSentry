@@ -63,6 +63,7 @@ async def _current_report(db: AsyncSession, current_user: User) -> dict:
     inventory = await collect_mp4_playback_inventory(
         eligible_nodes,
         str(settings.VOD_MP4_APP),
+        max_concurrency=settings.VOD_MP4_PLAYBACK_QUERY_CONCURRENCY,
     )
     inventory["app"] = str(settings.VOD_MP4_APP)
     return await asyncio.to_thread(
@@ -71,6 +72,7 @@ async def _current_report(db: AsyncSession, current_user: User) -> dict:
         settings.VOD_MP4_DIR,
         tenant_id=tenant_id,
         playback_inventory=inventory,
+        upload_lease_ttl_seconds=settings.VOD_MP4_UPLOAD_LEASE_TTL_SECONDS,
     )
 
 
