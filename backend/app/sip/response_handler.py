@@ -451,6 +451,28 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
                 else:
                     req.uri = f"sip:{addr[0]}:{addr[1]}"
 
+        # A 2xx ACK is a separate transaction. Build its request URI and
+        # Route header from this fork's Contact and response Record-Route
+        # (the UAC route set is the reverse of the response order).
+        if 200 <= status_code < 300:
+            remote_target = invite_module._sip_name_addr_uri(contact or "")
+            record_route = message.get_header("Record-Route") or ""
+            route_set = invite_module._uac_route_set(record_route) if record_route else []
+            if remote_target:
+                ack_uri, ack_route, next_hop_uri = invite_module._dialog_route_plan(
+                    remote_target, route_set
+                )
+                req.uri = ack_uri
+                if ack_route:
+                    req.headers["Route"] = ack_route
+                if next_hop_uri:
+                    next_hop = invite_module._sip_uri_target(next_hop_uri)
+                    if next_hop and (next_hop[0], next_hop[1]) != (addr[0], addr[1]):
+                        logger.debug(
+                            f"2xx ACK route next hop {next_hop[0]}:{next_hop[1]} "
+                            f"differs from response source {addr[0]}:{addr[1]} for Call-ID={call_id}"
+                        )
+
         req.version = "SIP/2.0"
 
         via_header = message.get_header("Via") or ""
