@@ -12,16 +12,17 @@ from app.services.mp4_vod_deletion_approval import (
 
 
 async def _request(db, **overrides):
-    row = Mp4VodDeletionApprovalRequest(
-        candidate_key="a" * 64,
-        tenant_id="tenant-a",
-        file_name="tenant-a/video.mp4",
-        candidate_snapshot='{"file_inode": 10}',
-        request_reason="Original cleanup justification",
-        requester_id="requester",
-        requester_username="requester",
-        **overrides,
-    )
+    values = {
+        "candidate_key": "a" * 64,
+        "tenant_id": "tenant-a",
+        "file_name": "tenant-a/video.mp4",
+        "candidate_snapshot": '{"file_inode": 10}',
+        "request_reason": "Original cleanup justification",
+        "requester_id": "requester",
+        "requester_username": "requester",
+    }
+    values.update(overrides)
+    row = Mp4VodDeletionApprovalRequest(**values)
     db.add(row)
     await db.commit()
     await db.refresh(row)
@@ -132,7 +133,19 @@ async def test_request_reason_round_trips_through_approval_api_handlers(db_sessi
     )
 
     async def fake_current_report(db, user):
-        return _completed_report(tenant_id, file_name)
+        return {
+            "scan_status": "complete",
+            "playback_state": "complete",
+            "items": [
+                {
+                    "status": "orphan_candidate",
+                    "safe_to_delete": False,
+                    "tenant_id": tenant_id,
+                    "file_name": file_name,
+                    **identity,
+                }
+            ],
+        }
 
     monkeypatch.setattr(mp4_vod_review, "_current_report", fake_current_report)
     db_session.add(
