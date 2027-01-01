@@ -916,3 +916,63 @@ async def test_dialog_request_lock_fails_closed_on_malformed_redis_snapshot(monk
 
     assert not request_lock._local_lock.locked()
     assert request_lock._redis_key not in redis.values
+
+
+@pytest.mark.asyncio
+async def test_dialog_request_lock_rejects_redis_snapshot_for_different_dialog(monkeypatch):
+    import json
+
+    class MismatchedSnapshotRedis:
+        def __init__(self):
+            self.values = {}
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def set(self, key, value, nx=False, ex=None):
+            if nx and key in self.values:
+                return None
+            self.values[key] = value
+            return True
+
+        async def eval(self, script, numkeys, key, *args):
+            if "DEL" in script and self.values.get(key) == args[0]:
+                del self.values[key]
+                return 1
+            return 0
+
+    redis = MismatchedSnapshotRedis()
+    manager = DialogManager()
+    await manager.create_dialog("expected-call", "local-tag")
+    await manager.confirm_dialog("expected-call", "local-tag", "remote-tag")
+    redis.values[
+        "gb:sip:dialog:expected-call|local-tag|remote-tag"
+    ] = json.dumps(
+        {
+            "call_id": "different-call",
+            "from_tag": "local-tag",
+            "to_tag": "remote-tag",
+            "state": "terminated",
+            "persist_revision": 99,
+            "local_seq": 99,
+            "remote_seq": 99,
+            "cseq": 99,
+            "route_set": [],
+            "session_data": {},
+        }
+    )
+    manager._redis_persist = True
+    monkeypatch.setattr(manager, "_get_redis", lambda: redis)
+
+    request_lock = await manager.acquire_dialog_request_lock(
+        "expected-call", "local-tag", "remote-tag"
+    )
+    with pytest.raises(RuntimeError, match="identity mismatch"):
+        async with request_lock:
+            pytest.fail("mismatched snapshot must not be applied")
+
+    dialog = await manager.get_dialog("expected-call", "local-tag", "remote-tag")
+    assert dialog is not None
+    assert dialog.state.value == "confirmed"
+    assert dialog.local_seq < 99
+    assert dialog.remote_seq < 99
