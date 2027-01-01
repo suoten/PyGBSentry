@@ -1,8 +1,5 @@
-from types import SimpleNamespace
-
 import pytest
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 
 from app.models.mp4_vod_deletion_approval import (
     Mp4VodDeletionApprovalEvent,
