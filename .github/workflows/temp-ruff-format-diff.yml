@@ -1,0 +1,17 @@
+name: Temporary Ruff format diff
+on:
+  push:
+    branches:
+      - feat/mp4-vod-deletion-approval-governance
+jobs:
+  format-diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ruff==0.15.11
+      - name: Show formatter diff
+        working-directory: backend
+        run: ruff format --diff app/api/v1/endpoints/mp4_vod_review.py app/services/mp4_vod_deletion_approval.py
