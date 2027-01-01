@@ -54,10 +54,7 @@ async def collect_mp4_playback_inventory(
                         "reason": f"http_{response.status_code}",
                     }
                 payload = response.json()
-                if (
-                    not isinstance(payload, dict)
-                    or payload.get("code") not in (0, "0")
-                ):
+                if not isinstance(payload, dict) or payload.get("code") not in (0, "0"):
                     return {
                         "node_id": node_id,
                         "status": "unavailable",
@@ -72,10 +69,7 @@ async def collect_mp4_playback_inventory(
                     }
                 media = []
                 for item in media_list:
-                    if (
-                        not isinstance(item, dict)
-                        or str(item.get("app") or "") != app
-                    ):
+                    if not isinstance(item, dict) or str(item.get("app") or "") != app:
                         continue
                     media.append(
                         {
