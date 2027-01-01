@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from app.sip.dialog_manager import DialogManager, DialogState
@@ -1083,3 +1085,49 @@ async def test_redis_restore_skips_snapshot_with_mismatched_key_identity(monkeyp
 
     assert await manager.find_by_call_id("expected-call") == []
     assert await manager.find_by_call_id("different-call") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "invalid_fields",
+    [
+        {"state": "unknown"},
+        {"persist_revision": -1},
+        {"cseq": True},
+        {"updated_at": float("nan")},
+        {"route_set": "not-a-list"},
+        {"session_data": []},
+    ],
+)
+async def test_redis_restore_skips_malformed_dialog_snapshots(monkeypatch, invalid_fields):
+    manager = DialogManager()
+    manager._redis_persist = True
+    snapshot = {
+        "persist_revision": 2,
+        "call_id": "malformed-restore-call",
+        "from_tag": "local-tag",
+        "to_tag": "remote-tag",
+        "state": "confirmed",
+        "cseq": 9,
+        "created_at": 100.0,
+        "updated_at": 101.0,
+        "local_seq": 9,
+        "remote_seq": 8,
+        "route_set": [],
+        "session_data": {},
+        "remote_target": "",
+        "secure": False,
+    }
+    snapshot.update(invalid_fields)
+
+    class FakeRedis:
+        async def scan(self, cursor, match, count):
+            return (0, ["gb:sip:dialog:malformed-restore-call|local-tag|remote-tag"])
+
+        async def get(self, key):
+            return json.dumps(snapshot)
+
+    monkeypatch.setattr(manager, "_get_redis", lambda: FakeRedis())
+    await manager.restore_from_redis()
+
+    assert await manager.find_by_call_id("malformed-restore-call") == []
