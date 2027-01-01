@@ -29,7 +29,7 @@ def upgrade() -> None:
         sa.Column("required_approvals", sa.Integer(), server_default="2", nullable=False),
         sa.Column("created_at", sa.DateTime(), server_default=sa.func.now(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), server_default=sa.func.now(), nullable=False),
-        sa.CheckConstraint("status IN ('pending', 'approved', 'rejected', 'cancelled)", name="ck_mp4_vod_deletion_request_status"),
+        sa.CheckConstraint("status IN ('pending', 'approved', 'rejected', 'cancelled')", name="ck_mp4_vod_deletion_request_status"),
         sa.CheckConstraint("required_approvals = 2", name="ck_mp4_vod_required_approvals"),
         sa.PrimaryKeyConstraint("id"),
     )
