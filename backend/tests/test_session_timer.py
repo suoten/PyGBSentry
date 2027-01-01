@@ -422,3 +422,45 @@ class TestSessionTimerIntegration(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestForkedInviteResponseLifecycle(unittest.TestCase):
+    def test_successful_fork_responses_keep_pending_state_for_other_branches(self):
+        from app.sip import invite as invite_module
+
+        call_id = "forked-response-lifecycle"
+        event = asyncio.Event()
+        result = {"from_tag": "local-tag", "cseq": 7}
+        invite_module.invite_state.invite_pending[call_id] = (event, result)
+
+        def close_scheduled(coro, **kwargs):
+            coro.close()
+
+        try:
+            with patch.object(invite_module, "cancel_invite_watchdog"), patch.object(
+                invite_module, "fire_and_forget", side_effect=close_scheduled
+            ):
+                invite_module.on_invite_response(
+                    call_id, 200, "OK", "sdp-a", to_tag="remote-a"
+                )
+                self.assertIn(call_id, invite_module.invite_state.invite_pending)
+                self.assertTrue(event.is_set())
+                self.assertEqual(result["_successful_to_tags"], {"remote-a"})
+
+                invite_module.on_invite_response(
+                    call_id, 200, "OK", "sdp-b", to_tag="remote-b"
+                )
+                self.assertEqual(
+                    result["_successful_to_tags"], {"remote-a", "remote-b"}
+                )
+                self.assertTrue(result["ok"])
+
+                # A failure from another fork must not turn the successful
+                # INVITE into a global failure or consume its pending record.
+                invite_module.on_invite_response(
+                    call_id, 486, "Busy Here", "", to_tag="remote-c"
+                )
+                self.assertTrue(result["ok"])
+                self.assertIn(call_id, invite_module.invite_state.invite_pending)
+        finally:
+            invite_module.invite_state.invite_pending.pop(call_id, None)
