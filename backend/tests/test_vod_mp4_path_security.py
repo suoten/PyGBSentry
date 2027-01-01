@@ -203,7 +203,11 @@ async def test_mp4_upload_does_not_publish_metadata_when_finalize_fails(tmp_path
     db = DB()
     user = SimpleNamespace(tenant_id="tenant_01", username="operator")
     monkeypatch.setattr(vod, "_vod_mp4_abs_path", lambda *_args: str(path))
-    monkeypatch.setattr(vod, "_prepare_vod_mp4_tenant_dir", lambda _path: None)
+    monkeypatch.setattr(
+        vod,
+        "_prepare_vod_mp4_tenant_dir",
+        lambda directory: Path(directory).mkdir(parents=True, exist_ok=True),
+    )
     monkeypatch.setattr(vod, "_open_vod_mp4_file", lambda _path: Output())
     monkeypatch.setattr(vod, "_finish_vod_mp4_upload", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(vod._os, "remove", lambda target: removed.append(target))
