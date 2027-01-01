@@ -885,7 +885,9 @@ async def reconcile_mp4_vod_channels(
         build_mp4_vod_reconciliation_report,
     )
 
-    tenant_id = None if current_user.is_superuser else (current_user.tenant_id or "default")
+    tenant_id = (
+        None if current_user.is_superuser else (current_user.tenant_id or "default")
+    )
     stmt = select(Mp4VodChannel)
     if tenant_id is not None:
         stmt = stmt.where(Mp4VodChannel.tenant_id == tenant_id)
