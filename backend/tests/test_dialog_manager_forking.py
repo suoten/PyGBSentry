@@ -456,3 +456,37 @@ async def test_dialog_termination_waits_for_inflight_outbound_request():
 
     assert terminated is dialog
     assert dialog.state is DialogState.TERMINATED
+
+
+@pytest.mark.asyncio
+async def test_device_termination_waits_for_inflight_dialog_request():
+    import asyncio
+
+    manager = DialogManager()
+    dialog = await manager.create_dialog(
+        "device-termination-race",
+        "local-tag",
+        session_data={"device_id": "34020000001320000001"},
+    )
+    await manager.confirm_dialog(
+        "device-termination-race", "local-tag", "remote-a"
+    )
+    request_lock = await manager.acquire_dialog_request_lock(
+        "device-termination-race", "local-tag", "remote-a"
+    )
+    assert request_lock is not None
+
+    await request_lock.acquire()
+    termination = asyncio.create_task(
+        manager.terminate_dialogs_by_device("34020000001320000001")
+    )
+    await asyncio.sleep(0)
+
+    assert not termination.done()
+    assert dialog.state is DialogState.CONFIRMED
+
+    request_lock.release()
+    terminated = await asyncio.wait_for(termination, timeout=1)
+
+    assert terminated == [dialog]
+    assert dialog.state is DialogState.TERMINATED
