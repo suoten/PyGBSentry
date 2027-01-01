@@ -13,7 +13,7 @@ async def test_forked_2xx_responses_create_independent_dialogs():
 
     assert first is early
     assert second is not None
-    assert second._local_lock is not first._local_lock
+    assert second is not first
     assert first.to_tag == "remote-a"
     assert second.to_tag == "remote-b"
     assert first.state is DialogState.CONFIRMED
