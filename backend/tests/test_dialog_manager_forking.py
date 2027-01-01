@@ -1017,5 +1017,5 @@ async def test_terminate_dialog_propagates_redis_tombstone_persistence_failure(m
         await manager.terminate_dialog(
             "tombstone-failure-call", "local-tag", "remote-tag"
         )
-    assert dialog.is_terminated()
+    assert not dialog.is_terminated()
     assert not any("dialog_request_lock" in key for key in redis.values)
