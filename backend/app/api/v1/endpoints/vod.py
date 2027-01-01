@@ -868,6 +868,7 @@ async def list_mp4_vod_channels(
 
 
 # fmt: off
+
 @router.get("/vod/mp4-channels/reconciliation", tags=["vod"])
 async def reconcile_mp4_vod_channels(
     db: AsyncSession = Depends(get_db),
@@ -912,7 +913,9 @@ async def reconcile_mp4_vod_channels(
         tenant_id=tenant_id,
         playback_inventory=playback_inventory,
     )
+
 # fmt: on
+
 
 @router.delete("/vod/mp4-channels/{channel_id}", tags=["vod"])
 async def delete_mp4_vod_channel(
