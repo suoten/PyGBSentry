@@ -454,9 +454,7 @@ class DialogManager:
                         try:
                             timer_task.cancel()
                         except Exception as _timer_cancel_err:
-                            logger.warning(
-                                f"terminate_dialog: failed to cancel session_timer task for {call_id}: {_timer_cancel_err}"
-                            )
+                            logger.warning(f"terminate_dialog: failed to cancel session_timer task for {call_id}: {_timer_cancel_err}")
                     self._schedule_persist(self._snapshot_dialog(dialog))
                     return dialog
 
@@ -484,15 +482,11 @@ class DialogManager:
                 return None
             return dialog._lock
 
-    async def acquire_dialog_request_lock(
-        self, call_id: str, from_tag: str, to_tag: str = ""
-    ) -> asyncio.Lock | None:
+    async def acquire_dialog_request_lock(self, call_id: str, from_tag: str, to_tag: str = "") -> asyncio.Lock | None:
         """Return the per-dialog outbound transaction lock if the dialog is active."""
         key = self._key(call_id, from_tag, to_tag)
         async with self._global_lock:
-            dialog = self._dialogs.get(key) or (
-                self._dialogs.get(self._key(call_id, from_tag)) if not to_tag else None
-            )
+            dialog = self._dialogs.get(key) or (self._dialogs.get(self._key(call_id, from_tag)) if not to_tag else None)
             if dialog is None or dialog.is_terminated():
                 return None
             return dialog._request_lock
