@@ -46,7 +46,7 @@ def build_mp4_vod_reconciliation_report(
     root = Path(storage_root).expanduser().resolve()
 
     def _inspect_lease(relative_name: str) -> dict:
-        lease = _inspect_lease(relative_name)
+        lease = inspect_upload_lease(root / relative_name)
         if lease.get("state") != "none" and (
             lease.get("tenant_id") != relative_name.split("/", 1)[0]
             or lease.get("file_name") != relative_name
