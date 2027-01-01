@@ -172,3 +172,50 @@ def test_failed_upload_cleanup_attempts_remove_after_close_error(tmp_path, monke
     assert vod._finish_vod_mp4_upload(BrokenUpload(), str(path), remove=True) is False
     assert removed == [str(path)]
     assert len(errors) == 1
+
+@pytest.mark.asyncio
+async def test_mp4_upload_does_not_publish_metadata_when_finalize_fails(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    path = tmp_path / "tenant_01" / "upload.mp4"
+    removed = []
+
+    class Upload:
+        filename = "video.mp4"
+
+        def __init__(self):
+            self.chunks = [bytes.fromhex("000000106674797069736f6d00000000"), b""]
+
+        async def read(self, _size):
+            return self.chunks.pop(0)
+
+    class Output:
+        def write(self, _chunk):
+            return None
+
+    class DB:
+        added = False
+
+        def add(self, _row):
+            self.added = True
+
+    db = DB()
+    user = SimpleNamespace(tenant_id="tenant_01", username="operator")
+    monkeypatch.setattr(vod, "_vod_mp4_abs_path", lambda *_args: str(path))
+    monkeypatch.setattr(vod, "_prepare_vod_mp4_tenant_dir", lambda _path: None)
+    monkeypatch.setattr(vod, "_open_vod_mp4_file", lambda _path: Output())
+    monkeypatch.setattr(vod, "_finish_vod_mp4_upload", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(vod._os, "remove", lambda target: removed.append(target))
+
+    with pytest.raises(HTTPException) as exc:
+        await vod.create_mp4_vod_channel(
+            file=Upload(),
+            name="",
+            db=db,
+            current_user=user,
+        )
+
+    assert exc.value.status_code == 500
+    assert exc.value.detail == "Failed to finalize MP4 upload"
+    assert removed == [str(path)]
+    assert db.added is False
