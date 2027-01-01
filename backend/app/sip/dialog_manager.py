@@ -609,16 +609,25 @@ class DialogManager:
         if not payload:
             return
         try:
-            state = json.loads(payload).get("state")
+            snapshot = json.loads(payload)
         except (TypeError, ValueError):
             logger.warning("Ignoring malformed persisted SIP dialog snapshot")
             return
-        if state == DialogState.TERMINATED.value:
-            async with self._global_lock:
-                if any(item is dialog for item in self._dialogs.values()):
-                    async with dialog._lock:
-                        dialog.state = DialogState.TERMINATED
-                        dialog.updated_at = time.time()
+        async with self._global_lock:
+            if not any(item is dialog for item in self._dialogs.values()):
+                return
+            async with dialog._lock:
+                revision_key = self._key(dialog.call_id, dialog.from_tag, dialog.to_tag)
+                self._persist_revisions[revision_key] = max(
+                    self._persist_revisions.get(revision_key, 0),
+                    int(snapshot.get("persist_revision", 0) or 0),
+                )
+                dialog.local_seq = max(dialog.local_seq, int(snapshot.get("local_seq", 0) or 0))
+                dialog.remote_seq = max(dialog.remote_seq, int(snapshot.get("remote_seq", 0) or 0))
+                dialog.cseq = max(dialog.cseq, int(snapshot.get("cseq", 0) or 0))
+                if snapshot.get("state") == DialogState.TERMINATED.value:
+                    dialog.state = DialogState.TERMINATED
+                    dialog.updated_at = time.time()
 
     async def acquire_dialog_request_lock(self, call_id: str, from_tag: str, to_tag: str = "") -> _DialogRequestLock | None:
         """Return a local lock augmented with a Redis lease in multi-worker mode."""
