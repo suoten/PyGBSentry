@@ -128,6 +128,7 @@ def test_failed_mp4_file_creation_does_not_remove_unowned_path(tmp_path, monkeyp
 
     assert removed == []
 
+
 def test_failed_upload_cleanup_reports_remove_error_without_masking(tmp_path, monkeypatch):
     path = tmp_path / "incomplete.mp4"
     errors = []
