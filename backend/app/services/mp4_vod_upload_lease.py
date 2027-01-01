@@ -1,11 +1,10 @@
+# fmt: off
 """Crash-visible upload leases for local MP4 virtual-channel uploads.
 
 Lease files are deliberately conservative: an expired lease is evidence for
 operator review, never authorization to delete the corresponding media file.
 """
 from __future__ import annotations
-
-# fmt: off
 
 import json
 import os
