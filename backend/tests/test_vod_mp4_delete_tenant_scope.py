@@ -70,7 +70,7 @@ async def test_mp4_delete_hides_foreign_tenant_channel_before_side_effects(monke
 
     assert exc.value.status_code == 404
     params = db.statements[0].compile().params
-    assert "tenant_id_1" in params.values()
+    assert "tenant_id_1" in params
     assert "tenant-a" in params.values()
     remove_file.assert_not_awaited()
     close_stream.assert_not_awaited()
