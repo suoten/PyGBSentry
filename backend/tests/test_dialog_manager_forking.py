@@ -1019,3 +1019,39 @@ async def test_terminate_dialog_propagates_redis_tombstone_persistence_failure(m
         )
     assert not dialog.is_terminated()
     assert not any("dialog_request_lock" in key for key in redis.values)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("eval_result", "message"),
+    [
+        (0, "revision was not persisted"),
+        (-1, "snapshot is malformed"),
+    ],
+)
+async def test_critical_dialog_persistence_rejects_uncommitted_redis_results(
+    monkeypatch, eval_result, message
+):
+    class RejectingRedis:
+        async def eval(self, *args):
+            return eval_result
+
+    manager = DialogManager()
+    manager._redis_persist = True
+    monkeypatch.setattr(manager, "_get_redis", lambda: RejectingRedis())
+    snapshot = {
+        "persist_revision": 4,
+        "call_id": "persist-result-call",
+        "from_tag": "local-tag",
+        "to_tag": "remote-tag",
+        "state": DialogState.TERMINATED.value,
+        "cseq": 4,
+        "local_seq": 4,
+        "remote_seq": 3,
+        "updated_at": 1.0,
+        "route_set": [],
+        "session_data": {},
+    }
+
+    with pytest.raises(RuntimeError, match=message):
+        await manager._persist_snapshot(snapshot, raise_on_error=True)
