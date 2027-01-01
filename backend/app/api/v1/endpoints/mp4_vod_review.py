@@ -440,3 +440,4 @@ async def list_deletion_approval_requests(
         "items": items,
         "deletion_authorized": False,
     }
+# fmt: on
