@@ -735,8 +735,7 @@ class DialogManager:
                     async with current._lock:
                         if current.remote_seq > 0 and remote_cseq <= current.remote_seq:
                             logger.warning(
-                                f"dialog CSeq monotonic violation: call_id={call_id} "
-                                f"remote_seq={current.remote_seq} received={remote_cseq}"
+                                f"dialog CSeq monotonic violation: call_id={call_id} remote_seq={current.remote_seq} received={remote_cseq}"
                             )
                             return False
                         current.remote_seq = remote_cseq
@@ -752,10 +751,7 @@ class DialogManager:
                 return True
             async with dialog._lock:
                 if dialog.remote_seq > 0 and remote_cseq <= dialog.remote_seq:
-                    logger.warning(
-                        f"dialog CSeq monotonic violation: call_id={call_id} "
-                        f"remote_seq={dialog.remote_seq} received={remote_cseq}"
-                    )
+                    logger.warning(f"dialog CSeq monotonic violation: call_id={call_id} remote_seq={dialog.remote_seq} received={remote_cseq}")
                     return False
                 if remote_cseq > dialog.remote_seq:
                     dialog.remote_seq = remote_cseq
