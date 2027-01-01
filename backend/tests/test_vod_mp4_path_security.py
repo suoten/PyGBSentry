@@ -262,7 +262,11 @@ async def test_mp4_metadata_failure_logs_file_cleanup_error_without_masking(
 
     user = SimpleNamespace(tenant_id="tenant_01", username="operator")
     monkeypatch.setattr(vod, "_vod_mp4_abs_path", lambda *_args: str(path))
-    monkeypatch.setattr(vod, "_prepare_vod_mp4_tenant_dir", lambda _path: None)
+    monkeypatch.setattr(
+        vod,
+        "_prepare_vod_mp4_tenant_dir",
+        lambda directory: Path(directory).mkdir(parents=True, exist_ok=True),
+    )
     monkeypatch.setattr(vod, "_open_vod_mp4_file", lambda _path: Output())
     monkeypatch.setattr(vod, "_finish_vod_mp4_upload", lambda *_args, **_kwargs: True)
 
