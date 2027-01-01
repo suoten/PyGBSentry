@@ -109,8 +109,7 @@ class _DialogRequestLock:
             await asyncio.sleep(self._manager._request_lock_renew_seconds)
             try:
                 renewed = await redis.eval(
-                    "if redis.call('GET', KEYS[1]) == ARGV[1] then "
-                    "return redis.call('EXPIRE', KEYS[1], ARGV[2]) else return 0 end",
+                    "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('EXPIRE', KEYS[1], ARGV[2]) else return 0 end",
                     1,
                     self._redis_key,
                     self._token,
@@ -136,8 +135,7 @@ class _DialogRequestLock:
                 else:
                     try:
                         await redis.eval(
-                            "if redis.call('GET', KEYS[1]) == ARGV[1] then "
-                            "return redis.call('DEL', KEYS[1]) else return 0 end",
+                            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
                             1,
                             self._redis_key,
                             self._token,
@@ -600,9 +598,7 @@ class DialogManager:
         redis = self._get_redis()
         if redis is None:
             raise RuntimeError("Redis is unavailable while refreshing SIP dialog state")
-        redis_key = f"gb:sip:dialog:{dialog.call_id}|{dialog.from_tag}" + (
-            f"|{dialog.to_tag}" if dialog.to_tag else ""
-        )
+        redis_key = f"gb:sip:dialog:{dialog.call_id}|{dialog.from_tag}" + (f"|{dialog.to_tag}" if dialog.to_tag else "")
         try:
             payload = await redis.get(redis_key)
         except Exception as exc:
@@ -954,9 +950,7 @@ class DialogManager:
 
         terminated: list[Dialog] = []
         for dialog in candidates:
-            request_lock = await self.acquire_dialog_request_lock(
-                dialog.call_id, dialog.from_tag, dialog.to_tag
-            )
+            request_lock = await self.acquire_dialog_request_lock(dialog.call_id, dialog.from_tag, dialog.to_tag)
             if request_lock is None:
                 continue
             snapshot = None
