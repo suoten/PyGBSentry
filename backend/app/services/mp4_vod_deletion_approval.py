@@ -3,6 +3,7 @@
 This module records governance decisions only. It deliberately exposes no file
 deletion operation and never turns an approved request into deletion authority.
 """
+
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -34,11 +35,7 @@ async def record_mp4_deletion_approval(
     if len(normalized_reason) < 8:
         raise ApprovalConflict("Approval reason must contain at least 8 characters")
 
-    result = await db.execute(
-        select(Mp4VodDeletionApprovalRequest)
-        .where(Mp4VodDeletionApprovalRequest.id == request_id)
-        .with_for_update()
-    )
+    result = await db.execute(select(Mp4VodDeletionApprovalRequest).where(Mp4VodDeletionApprovalRequest.id == request_id).with_for_update())
     request = result.scalar_one_or_none()
     if request is None or request.tenant_id != tenant_id:
         raise ApprovalConflict("Approval request not found")
@@ -60,9 +57,7 @@ async def record_mp4_deletion_approval(
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise ApprovalConflict(
-            "This user has already reviewed the request"
-        ) from exc
+        raise ApprovalConflict("This user has already reviewed the request") from exc
 
     if decision == "reject":
         request.status = "rejected"
