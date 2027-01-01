@@ -625,16 +625,30 @@ class DialogManager:
                 return
             async with dialog._lock:
                 revision_key = self._key(dialog.call_id, dialog.from_tag, dialog.to_tag)
-                self._persist_revisions[revision_key] = max(
-                    self._persist_revisions.get(revision_key, 0),
-                    int(snapshot.get("persist_revision", 0) or 0),
-                )
+                remote_revision = int(snapshot.get("persist_revision", 0) or 0)
+                local_revision = self._persist_revisions.get(revision_key, 0)
+                self._persist_revisions[revision_key] = max(local_revision, remote_revision)
                 dialog.local_seq = max(dialog.local_seq, int(snapshot.get("local_seq", 0) or 0))
                 dialog.remote_seq = max(dialog.remote_seq, int(snapshot.get("remote_seq", 0) or 0))
                 dialog.cseq = max(dialog.cseq, int(snapshot.get("cseq", 0) or 0))
-                if snapshot.get("state") == DialogState.TERMINATED.value:
-                    dialog.state = DialogState.TERMINATED
-                    dialog.updated_at = time.time()
+                if remote_revision > local_revision:
+                    # The Redis lease serializes dialog writers. A newer snapshot
+                    # is therefore authoritative for negotiated routing/session
+                    # state, not just for the terminal flag and sequence counters.
+                    if "remote_target" in snapshot:
+                        dialog.remote_target = str(snapshot.get("remote_target") or "")
+                    if "route_set" in snapshot:
+                        dialog.route_set = list(snapshot.get("route_set") or [])
+                    if "session_data" in snapshot:
+                        dialog.session_data = dict(snapshot.get("session_data") or {})
+                    if snapshot.get("state") == DialogState.TERMINATED.value:
+                        dialog.state = DialogState.TERMINATED
+                    elif snapshot.get("state") == DialogState.CONFIRMED.value:
+                        dialog.state = DialogState.CONFIRMED
+                    dialog.updated_at = max(
+                        dialog.updated_at,
+                        float(snapshot.get("updated_at", 0) or 0),
+                    )
 
     async def acquire_dialog_request_lock(self, call_id: str, from_tag: str, to_tag: str = "") -> _DialogRequestLock | None:
         """Return a local lock augmented with a Redis lease in multi-worker mode."""
