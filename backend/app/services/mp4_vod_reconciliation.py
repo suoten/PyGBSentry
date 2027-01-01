@@ -91,14 +91,13 @@ def build_mp4_vod_reconciliation_report(
         tenant_dir = root / name
         try:
             if tenant_dir.is_symlink() or not tenant_dir.is_dir():
-                if tenant_id is not None:
-                    items.append({
-                        "status": "uncertain",
-                        "tenant_id": name,
-                        "file_name": "",
-                        "safe_to_delete": False,
-                        "reason": "tenant_directory_missing_or_symlinked",
-                    })
+                items.append({
+                    "status": "uncertain",
+                    "tenant_id": name,
+                    "file_name": "",
+                    "safe_to_delete": False,
+                    "reason": "tenant_directory_missing_or_symlinked",
+                })
                 scan_errors = True
                 continue
             with os.scandir(tenant_dir) as entries:
