@@ -750,6 +750,19 @@ async def create_mp4_vod_channel(
     abs_path = _vod_mp4_abs_path(tenant_id, rel_name)
     _prepare_vod_mp4_tenant_dir(str(_pathlib.Path(abs_path).parent))
 
+    from app.services.mp4_vod_upload_lease import (
+        create_upload_lease,
+        heartbeat_upload_lease,
+        release_upload_lease,
+    )
+
+    await asyncio.to_thread(
+        create_upload_lease,
+        abs_path,
+        tenant_id=tenant_id,
+        file_name=rel_name,
+    )
+
     size = 0
     out = None
     cleanup_failed_upload = False
@@ -767,6 +780,7 @@ async def create_mp4_vod_channel(
                 detail=f"File too large (max {settings.VOD_MP4_MAX_MB} MB)",
             )
         await asyncio.to_thread(out.write, first_chunk)
+        await asyncio.to_thread(heartbeat_upload_lease, abs_path)
         while True:
             chunk = await file.read(1024 * 1024)
             if not chunk:
@@ -778,6 +792,7 @@ async def create_mp4_vod_channel(
                     detail=f"File too large (max {settings.VOD_MP4_MAX_MB} MB)",
                 )
             await asyncio.to_thread(out.write, chunk)
+            await asyncio.to_thread(heartbeat_upload_lease, abs_path)
     except HTTPException:
         cleanup_failed_upload = True
         raise
@@ -788,19 +803,39 @@ async def create_mp4_vod_channel(
             detail=f"Save failed: {str(e)[:120]}",
         ) from e
     finally:
-        upload_cleanup_ok = await asyncio.to_thread(_finish_vod_mp4_upload, out, abs_path, remove=cleanup_failed_upload)
+        upload_cleanup_ok = await asyncio.to_thread(
+            _finish_vod_mp4_upload,
+            out,
+            abs_path,
+            remove=cleanup_failed_upload,
+        )
+        if cleanup_failed_upload and upload_cleanup_ok:
+            try:
+                await asyncio.to_thread(release_upload_lease, abs_path)
+            except OSError:
+                logger.exception(
+                    "[Mp4Vod] failed to release upload lease after cleanup: {}",
+                    abs_path,
+                )
 
     # A close/flush failure after an otherwise successful write means the file
     # is not safe to publish as a channel. Remove the request-owned file and
     # abort before creating database metadata. During an already-failing upload,
     # keep the original exception and let the cleanup helper report its errors.
     if not cleanup_failed_upload and not upload_cleanup_ok:
+        cleanup_ok = True
         try:
             await asyncio.to_thread(_os.remove, abs_path)
         except FileNotFoundError:
             pass
         except OSError:
+            cleanup_ok = False
             logger.exception("[Mp4Vod] failed to remove upload after finalization error: {}", abs_path)
+        if cleanup_ok:
+            try:
+                await asyncio.to_thread(release_upload_lease, abs_path)
+            except OSError:
+                logger.exception("[Mp4Vod] failed to release lease after finalization error: {}", abs_path)
         raise HTTPException(status_code=500, detail="Failed to finalize MP4 upload")
 
     from app.models.mp4_vod import Mp4VodChannel
@@ -819,19 +854,32 @@ async def create_mp4_vod_channel(
         await db.commit()
     except Exception as e:
         await db.rollback()
+        cleanup_ok = True
         try:
             await asyncio.to_thread(_os.remove, abs_path)
         except FileNotFoundError:
             pass
         except OSError:
+            cleanup_ok = False
             # Preserve the database error while making the leftover file visible
             # to operators for later reconciliation.
             logger.exception("[Mp4Vod] failed to remove upload after metadata commit failure: {}", abs_path)
+        if cleanup_ok:
+            try:
+                await asyncio.to_thread(release_upload_lease, abs_path)
+            except OSError:
+                logger.exception("[Mp4Vod] failed to release lease after metadata commit failure: {}", abs_path)
         raise HTTPException(
             status_code=500,
             detail="Failed to save MP4 channel metadata",
         ) from e
     await db.refresh(row)
+    try:
+        await asyncio.to_thread(release_upload_lease, abs_path)
+    except OSError:
+        # A leftover lease is intentionally visible to reconciliation; never
+        # turn a committed upload into an apparent failed request.
+        logger.exception("[Mp4Vod] failed to release completed upload lease: {}", abs_path)
     return {
         "id": row.id,
         "name": row.name,
@@ -867,26 +915,54 @@ async def list_mp4_vod_channels(
     ]
 
 
+# fmt: off
+
 @router.get("/vod/mp4-channels/reconciliation", tags=["vod"])
 async def reconcile_mp4_vod_channels(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.require_permission("devices.manage")),
 ):
-    """Return a read-only inventory of MP4 metadata and local files."""
+    """Return a read-only inventory including per-node MP4 playback state."""
+    from app.core.media_nodes_db import (
+        filter_mp4_storage_nodes,
+        list_db_media_nodes,
+    )
     from app.models.mp4_vod import Mp4VodChannel
-    from app.services.mp4_vod_reconciliation import build_mp4_vod_reconciliation_report
+    from app.services.mp4_vod_playback import collect_mp4_playback_inventory
+    from app.services.mp4_vod_reconciliation import (
+        build_mp4_vod_reconciliation_report,
+    )
 
-    tenant_id = None if current_user.is_superuser else (current_user.tenant_id or "default")
+    tenant_id = (
+        None
+        if current_user.is_superuser
+        else (current_user.tenant_id or "default")
+    )
     stmt = select(Mp4VodChannel)
     if tenant_id is not None:
         stmt = stmt.where(Mp4VodChannel.tenant_id == tenant_id)
     rows = (await db.execute(stmt)).scalars().all()
+
+    configured_nodes = await list_db_media_nodes(db)
+    eligible_nodes = filter_mp4_storage_nodes(
+        configured_nodes,
+        settings.VOD_MP4_STORAGE_GROUP,
+    )
+    playback_inventory = await collect_mp4_playback_inventory(
+        eligible_nodes,
+        str(settings.VOD_MP4_APP),
+    )
+    playback_inventory["app"] = str(settings.VOD_MP4_APP)
+
     return await asyncio.to_thread(
         build_mp4_vod_reconciliation_report,
         rows,
         settings.VOD_MP4_DIR,
         tenant_id=tenant_id,
+        playback_inventory=playback_inventory,
     )
+
+# fmt: on
 
 
 @router.delete("/vod/mp4-channels/{channel_id}", tags=["vod"])

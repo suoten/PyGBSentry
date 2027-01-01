@@ -203,7 +203,11 @@ async def test_mp4_upload_does_not_publish_metadata_when_finalize_fails(tmp_path
     db = DB()
     user = SimpleNamespace(tenant_id="tenant_01", username="operator")
     monkeypatch.setattr(vod, "_vod_mp4_abs_path", lambda *_args: str(path))
-    monkeypatch.setattr(vod, "_prepare_vod_mp4_tenant_dir", lambda _path: None)
+    monkeypatch.setattr(
+        vod,
+        "_prepare_vod_mp4_tenant_dir",
+        lambda directory: Path(directory).mkdir(parents=True, exist_ok=True),
+    )
     monkeypatch.setattr(vod, "_open_vod_mp4_file", lambda _path: Output())
     monkeypatch.setattr(vod, "_finish_vod_mp4_upload", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(vod._os, "remove", lambda target: removed.append(target))
@@ -219,6 +223,9 @@ async def test_mp4_upload_does_not_publish_metadata_when_finalize_fails(tmp_path
     assert exc.value.status_code == 500
     assert exc.value.detail == "Failed to finalize MP4 upload"
     assert removed == [str(path)]
+    from app.services.mp4_vod_upload_lease import lease_path_for_file
+
+    assert not lease_path_for_file(path).exists()
     assert db.added is False
 
 
@@ -258,7 +265,11 @@ async def test_mp4_metadata_failure_logs_file_cleanup_error_without_masking(
 
     user = SimpleNamespace(tenant_id="tenant_01", username="operator")
     monkeypatch.setattr(vod, "_vod_mp4_abs_path", lambda *_args: str(path))
-    monkeypatch.setattr(vod, "_prepare_vod_mp4_tenant_dir", lambda _path: None)
+    monkeypatch.setattr(
+        vod,
+        "_prepare_vod_mp4_tenant_dir",
+        lambda directory: Path(directory).mkdir(parents=True, exist_ok=True),
+    )
     monkeypatch.setattr(vod, "_open_vod_mp4_file", lambda _path: Output())
     monkeypatch.setattr(vod, "_finish_vod_mp4_upload", lambda *_args, **_kwargs: True)
 
@@ -281,3 +292,67 @@ async def test_mp4_metadata_failure_logs_file_cleanup_error_without_masking(
     assert isinstance(exc.value.__cause__, RuntimeError)
     assert len(errors) == 1
     assert "failed to remove upload after metadata commit failure" in errors[0][0]
+    from app.services.mp4_vod_upload_lease import lease_path_for_file
+
+    assert lease_path_for_file(path).exists()
+
+
+@pytest.mark.asyncio
+async def test_mp4_upload_lease_lives_through_metadata_commit_then_releases(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services import mp4_vod_upload_lease
+
+    path = tmp_path / "tenant_01" / "0123456789abcdef.mp4"
+    heartbeats = []
+    original_heartbeat = mp4_vod_upload_lease.heartbeat_upload_lease
+
+    class Upload:
+        filename = "video.mp4"
+
+        def __init__(self):
+            self.chunks = [bytes.fromhex("000000106674797069736f6d00000000"), b""]
+
+        async def read(self, _size):
+            return self.chunks.pop(0)
+
+    class Output:
+        def write(self, _chunk):
+            return None
+
+        def close(self):
+            return None
+
+    class DB:
+        def add(self, row):
+            self.row = row
+
+        async def commit(self):
+            assert mp4_vod_upload_lease.inspect_upload_lease(path)["state"] == "active"
+
+        async def refresh(self, _row):
+            self.row.id = "channel-id"
+
+    def heartbeat(target):
+        heartbeats.append(target)
+        return original_heartbeat(target)
+
+    monkeypatch.setattr(vod, "_vod_mp4_abs_path", lambda *_args: str(path))
+    monkeypatch.setattr(
+        vod,
+        "_prepare_vod_mp4_tenant_dir",
+        lambda directory: Path(directory).mkdir(parents=True, exist_ok=True),
+    )
+    monkeypatch.setattr(vod, "_open_vod_mp4_file", lambda _path: Output())
+    monkeypatch.setattr(mp4_vod_upload_lease, "heartbeat_upload_lease", heartbeat)
+
+    response = await vod.create_mp4_vod_channel(
+        file=Upload(),
+        name="",
+        db=DB(),
+        current_user=SimpleNamespace(tenant_id="tenant_01", username="operator"),
+    )
+
+    assert response["id"] == "channel-id"
+    assert heartbeats == [str(path)]
+    assert not mp4_vod_upload_lease.lease_path_for_file(path).exists()
