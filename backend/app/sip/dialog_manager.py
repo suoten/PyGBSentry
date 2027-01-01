@@ -73,6 +73,9 @@ class DialogManager:
             self._redis_persist = False
         # FIX R24-SEVERE: fire-and-forget persist task tracking to prevent GC
         self._pending_persist_tasks: set[asyncio.Task] = set()
+        # Monotonic per-dialog generations prevent out-of-order async Redis
+        # writes from replacing newer state (especially termination tombstones).
+        self._persist_revisions: dict[str, int] = {}
         # SIP Session Timer (RFC 4028) 回调 — 由 main.py 启动时注册
         # _on_session_refresh: async (call_id, from_tag, dialog) -> bool
         # _on_session_timeout: async (call_id, from_tag, dialog) -> None
@@ -103,7 +106,11 @@ class DialogManager:
         """
         if not self._redis_persist:
             return None
+        redis_key = self._key(dialog.call_id, dialog.from_tag, dialog.to_tag)
+        revision = self._persist_revisions.get(redis_key, 0) + 1
+        self._persist_revisions[redis_key] = revision
         return {
+            "persist_revision": revision,
             "call_id": dialog.call_id,
             "from_tag": dialog.from_tag,
             "to_tag": dialog.to_tag,
@@ -131,7 +138,26 @@ class DialogManager:
             return
         try:
             redis_key = f"gb:sip:dialog:{snapshot['call_id']}|{snapshot['from_tag']}" + (f"|{snapshot['to_tag']}" if snapshot.get("to_tag") else "")
-            await r.setex(redis_key, self._ttl_seconds, json.dumps(snapshot, ensure_ascii=False))
+            payload = json.dumps(snapshot, ensure_ascii=False)
+            revision = int(snapshot.get("persist_revision", 0) or 0)
+            await r.eval(
+                """
+                local current = redis.call('GET', KEYS[1])
+                if current then
+                    local ok, decoded = pcall(cjson.decode, current)
+                    if ok and tonumber(decoded.persist_revision or 0) >= tonumber(ARGV[3]) then
+                        return 0
+                    end
+                end
+                redis.call('SETEX', KEYS[1], ARGV[1], ARGV[2])
+                return 1
+                """,
+                1,
+                redis_key,
+                self._ttl_seconds,
+                payload,
+                revision,
+            )
         except Exception as e:
             logger.warning(f"Redis persist dialog failed: {e}")
 
@@ -215,13 +241,24 @@ class DialogManager:
                     # Skip terminated dialogs during restore, but remember
                     # terminated fork groups so stale early snapshots cannot revive them.
                     if state == DialogState.TERMINATED:
+                        # Keep the versioned tombstone until TTL expiry. Deleting
+                        # it here would let a delayed older SET resurrect the dialog.
                         if data.get("to_tag"):
                             terminated_fork_groups.add(self._key(call_id, from_tag))
-                        await r.delete(key)
+                        revision_key = self._key(call_id, from_tag, data.get("to_tag", ""))
+                        self._persist_revisions[revision_key] = max(
+                            self._persist_revisions.get(revision_key, 0),
+                            int(data.get("persist_revision", 0) or 0),
+                        )
                         continue
                     dialog_key = self._key(call_id, from_tag, data.get("to_tag", ""))
                     if dialog_key in self._dialogs:
                         continue
+                    revision_key = self._key(call_id, from_tag, data.get("to_tag", ""))
+                    self._persist_revisions[revision_key] = max(
+                        self._persist_revisions.get(revision_key, 0),
+                        int(data.get("persist_revision", 0) or 0),
+                    )
                     dialog = Dialog(
                         call_id=call_id,
                         from_tag=from_tag,
