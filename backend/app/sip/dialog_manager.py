@@ -481,6 +481,8 @@ class DialogManager:
             if not dialog:
                 return None
             async with dialog._lock:
+                if dialog.is_terminated():
+                    return None
                 dialog.cseq = max(int(dialog.cseq or 0), int(minimum or 0)) + 1
                 dialog.local_seq = max(int(dialog.local_seq or 0), dialog.cseq)
                 dialog.updated_at = time.time()
