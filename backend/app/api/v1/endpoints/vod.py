@@ -693,17 +693,31 @@ def _open_vod_mp4_file(path: str):
         raise
 
 
-def _finish_vod_mp4_upload(output, path: str, *, remove: bool = False) -> None:
-    """Close an upload handle before optionally removing its incomplete file."""
-    try:
-        if output is not None:
+def _finish_vod_mp4_upload(output, path: str, *, remove: bool = False) -> bool:
+    """Close an upload handle and remove its incomplete file when owned.
+
+    Cleanup failures are logged and reported to the caller without masking the
+    upload's original exception. A missing file is already-cleaned state.
+    """
+    cleanup_ok = True
+    if output is not None:
+        try:
             output.close()
-    finally:
-        if remove and output is not None:
-            try:
-                _os.remove(path)
-            except OSError:
-                pass
+        except Exception:
+            cleanup_ok = False
+            logger.exception("[Mp4Vod] failed to close incomplete upload handle")
+
+    # A file is owned by this request only after exclusive creation succeeded.
+    if remove and output is not None:
+        try:
+            _os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            cleanup_ok = False
+            logger.exception("[Mp4Vod] failed to remove incomplete upload file: {}", path)
+
+    return cleanup_ok
 
 
 def _remove_vod_mp4_file(path: str) -> bool:
@@ -774,7 +788,20 @@ async def create_mp4_vod_channel(
             detail=f"Save failed: {str(e)[:120]}",
         ) from e
     finally:
-        await asyncio.to_thread(_finish_vod_mp4_upload, out, abs_path, remove=cleanup_failed_upload)
+        upload_cleanup_ok = await asyncio.to_thread(_finish_vod_mp4_upload, out, abs_path, remove=cleanup_failed_upload)
+
+    # A close/flush failure after an otherwise successful write means the file
+    # is not safe to publish as a channel. Remove the request-owned file and
+    # abort before creating database metadata. During an already-failing upload,
+    # keep the original exception and let the cleanup helper report its errors.
+    if not cleanup_failed_upload and not upload_cleanup_ok:
+        try:
+            await asyncio.to_thread(_os.remove, abs_path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            logger.exception("[Mp4Vod] failed to remove upload after finalization error: {}", abs_path)
+        raise HTTPException(status_code=500, detail="Failed to finalize MP4 upload")
 
     from app.models.mp4_vod import Mp4VodChannel
 
@@ -796,6 +823,10 @@ async def create_mp4_vod_channel(
             await asyncio.to_thread(_os.remove, abs_path)
         except FileNotFoundError:
             pass
+        except OSError:
+            # Preserve the database error while making the leftover file visible
+            # to operators for later reconciliation.
+            logger.exception("[Mp4Vod] failed to remove upload after metadata commit failure: {}", abs_path)
         raise HTTPException(
             status_code=500,
             detail="Failed to save MP4 channel metadata",
