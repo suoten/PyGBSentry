@@ -1227,3 +1227,54 @@ async def test_eviction_tombstone_rejects_delayed_older_snapshot(monkeypatch):
     saved = json.loads(stored["gb:sip:dialog:eviction-race-call|local-tag"])
     assert saved["state"] == DialogState.TERMINATED.value
     assert saved["persist_revision"] == tombstone["persist_revision"]
+
+
+@pytest.mark.asyncio
+async def test_redis_tombstone_fences_other_worker_revisions_and_outlives_dialog_ttl(monkeypatch):
+    manager = DialogManager()
+    manager._redis_persist = True
+    stored = {}
+
+    class FakeRedis:
+        async def eval(self, script, numkeys, key, ttl, payload, revision):
+            incoming = json.loads(payload)
+            current = stored.get(key)
+            if current:
+                current_payload, current_ttl = current
+                decoded = json.loads(current_payload)
+                if decoded["state"] == DialogState.TERMINATED.value and incoming["state"] != DialogState.TERMINATED.value:
+                    return 0
+                if incoming["state"] != DialogState.TERMINATED.value and decoded.get("persist_revision", 0) >= int(revision):
+                    return 0
+            effective_ttl = max(int(ttl), 86400) if incoming["state"] == DialogState.TERMINATED.value else int(ttl)
+            stored[key] = (payload, effective_ttl)
+            return 1
+
+    monkeypatch.setattr(manager, "_get_redis", lambda: FakeRedis())
+    base = {
+        "call_id": "cross-worker-tombstone",
+        "from_tag": "local-tag",
+        "to_tag": "remote-tag",
+        "cseq": 10,
+        "created_at": 100.0,
+        "updated_at": 101.0,
+        "route_set": [],
+        "session_data": {},
+        "remote_target": "",
+        "local_seq": 10,
+        "remote_seq": 9,
+        "secure": False,
+    }
+    key = "gb:sip:dialog:cross-worker-tombstone|local-tag|remote-tag"
+    newer_active = {**base, "state": DialogState.CONFIRMED.value, "persist_revision": 90}
+    tombstone = {**base, "state": DialogState.TERMINATED.value, "persist_revision": 1}
+    stale_worker_snapshot = {**base, "state": DialogState.CONFIRMED.value, "persist_revision": 100}
+
+    await manager._persist_snapshot(newer_active)
+    await manager._persist_snapshot(tombstone)
+    await manager._persist_snapshot(stale_worker_snapshot)
+
+    saved, ttl = stored[key]
+    assert json.loads(saved)["state"] == DialogState.TERMINATED.value
+    assert json.loads(saved)["persist_revision"] == 1
+    assert ttl >= 86400
