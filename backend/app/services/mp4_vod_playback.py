@@ -81,7 +81,11 @@ async def collect_mp4_playback_inventory(
                             "reader_count": item.get("readerCount"),
                         }
                     )
-                return {"node_id": node_id, "status": "complete", "media": media}
+                return {
+                    "node_id": node_id,
+                    "status": "complete",
+                    "media": media,
+                }
             except Exception as exc:
                 logger.debug(
                     "[Mp4VodReconcile] getMediaList failed for node {}: {}",
