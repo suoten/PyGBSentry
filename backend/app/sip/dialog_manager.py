@@ -294,11 +294,29 @@ class DialogManager:
                     if not current_revision then
                         return -1
                     end
+                    local incoming_ok, incoming = pcall(cjson.decode, ARGV[2])
+                    if not incoming_ok or type(incoming) ~= 'table' then
+                        return -1
+                    end
+                    -- A termination tombstone fences every non-terminated
+                    -- snapshot, even when another worker generated the same
+                    -- local revision number.
+                    if decoded.state == 'terminated' and incoming.state ~= 'terminated' then
+                        return 0
+                    end
                     if current_revision >= tonumber(ARGV[3]) then
                         return 0
                     end
                 end
-                redis.call('SETEX', KEYS[1], ARGV[1], ARGV[2])
+                local incoming_ok, incoming = pcall(cjson.decode, ARGV[2])
+                if not incoming_ok or type(incoming) ~= 'table' then
+                    return -1
+                end
+                local ttl = tonumber(ARGV[1])
+                if incoming.state == 'terminated' then
+                    ttl = math.max(ttl, 86400)
+                end
+                redis.call('SETEX', KEYS[1], ttl, ARGV[2])
                 return 1
                 """,
                 1,
