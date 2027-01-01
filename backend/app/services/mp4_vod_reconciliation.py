@@ -74,9 +74,7 @@ def build_mp4_vod_reconciliation_report(
                     if _TENANT_RE.fullmatch(entry.name)
                     and (entry.is_dir(follow_symlinks=False) or entry.is_symlink())
                 }
-            metadata_tenants = {
-                relative.split("/", 1)[0] for relative in channel_by_file
-            }
+            metadata_tenants = {relative.split("/", 1)[0] for relative in channel_by_file}
             tenant_names = sorted(disk_tenants | metadata_tenants)
         except OSError as exc:
             return {
@@ -85,7 +83,9 @@ def build_mp4_vod_reconciliation_report(
                 "safe_to_delete": False,
                 "summary": empty_summary,
                 "items": [],
-                "warning": f"Unable to enumerate MP4 storage root: {type(exc).__name__}",
+                "warning": (
+                    f"Unable to enumerate MP4 storage root: {type(exc).__name__}"
+                ),
             }
 
     scanned_tenants: set[str] = set()
@@ -122,9 +122,7 @@ def build_mp4_vod_reconciliation_report(
             with os.scandir(tenant_dir) as entries:
                 disk_names = []
                 for entry in entries:
-                    if entry.is_symlink() or not entry.is_file(
-                        follow_symlinks=False
-                    ):
+                    if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
                         items.append(
                             {
                                 "status": "uncertain",
@@ -217,7 +215,8 @@ def build_mp4_vod_reconciliation_report(
         "summary": counts,
         "items": items,
         "warning": (
-            "Orphan candidates are informational only. Active uploads, upload leases, and "
-            "ZLMediaKit playback have not been checked; no files may be deleted."
+            "Orphan candidates are informational only. "
+            "Active uploads, upload leases, and ZLMediaKit playback have not been checked; "
+            "no files may be deleted."
         ),
     }
