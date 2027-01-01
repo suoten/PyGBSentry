@@ -795,39 +795,47 @@ async def create_mp4_vod_channel(
             await asyncio.to_thread(heartbeat_upload_lease, abs_path)
     except HTTPException:
         cleanup_failed_upload = True
-        try:
-            await asyncio.to_thread(release_upload_lease, abs_path)
-        except OSError:
-            logger.exception("[Mp4Vod] failed to release upload lease after request rejection: {}", abs_path)
         raise
     except Exception as e:
         cleanup_failed_upload = True
-        try:
-            await asyncio.to_thread(release_upload_lease, abs_path)
-        except OSError:
-            logger.exception("[Mp4Vod] failed to release upload lease after upload error: {}", abs_path)
         raise HTTPException(
             status_code=500,
             detail=f"Save failed: {str(e)[:120]}",
         ) from e
     finally:
-        upload_cleanup_ok = await asyncio.to_thread(_finish_vod_mp4_upload, out, abs_path, remove=cleanup_failed_upload)
+        upload_cleanup_ok = await asyncio.to_thread(
+            _finish_vod_mp4_upload,
+            out,
+            abs_path,
+            remove=cleanup_failed_upload,
+        )
+        if cleanup_failed_upload and upload_cleanup_ok:
+            try:
+                await asyncio.to_thread(release_upload_lease, abs_path)
+            except OSError:
+                logger.exception(
+                    "[Mp4Vod] failed to release upload lease after cleanup: {}",
+                    abs_path,
+                )
 
     # A close/flush failure after an otherwise successful write means the file
     # is not safe to publish as a channel. Remove the request-owned file and
     # abort before creating database metadata. During an already-failing upload,
     # keep the original exception and let the cleanup helper report its errors.
     if not cleanup_failed_upload and not upload_cleanup_ok:
+        cleanup_ok = True
         try:
             await asyncio.to_thread(_os.remove, abs_path)
         except FileNotFoundError:
             pass
         except OSError:
+            cleanup_ok = False
             logger.exception("[Mp4Vod] failed to remove upload after finalization error: {}", abs_path)
-        try:
-            await asyncio.to_thread(release_upload_lease, abs_path)
-        except OSError:
-            logger.exception("[Mp4Vod] failed to release lease after finalization error: {}", abs_path)
+        if cleanup_ok:
+            try:
+                await asyncio.to_thread(release_upload_lease, abs_path)
+            except OSError:
+                logger.exception("[Mp4Vod] failed to release lease after finalization error: {}", abs_path)
         raise HTTPException(status_code=500, detail="Failed to finalize MP4 upload")
 
     from app.models.mp4_vod import Mp4VodChannel
@@ -846,18 +854,21 @@ async def create_mp4_vod_channel(
         await db.commit()
     except Exception as e:
         await db.rollback()
+        cleanup_ok = True
         try:
             await asyncio.to_thread(_os.remove, abs_path)
         except FileNotFoundError:
             pass
         except OSError:
+            cleanup_ok = False
             # Preserve the database error while making the leftover file visible
             # to operators for later reconciliation.
             logger.exception("[Mp4Vod] failed to remove upload after metadata commit failure: {}", abs_path)
-        try:
-            await asyncio.to_thread(release_upload_lease, abs_path)
-        except OSError:
-            logger.exception("[Mp4Vod] failed to release lease after metadata commit failure: {}", abs_path)
+        if cleanup_ok:
+            try:
+                await asyncio.to_thread(release_upload_lease, abs_path)
+            except OSError:
+                logger.exception("[Mp4Vod] failed to release lease after metadata commit failure: {}", abs_path)
         raise HTTPException(
             status_code=500,
             detail="Failed to save MP4 channel metadata",
