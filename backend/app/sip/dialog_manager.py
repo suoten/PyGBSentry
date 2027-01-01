@@ -1,5 +1,7 @@
 import asyncio
+import hashlib
 import json
+import secrets
 import time
 from loguru import logger
 from enum import Enum
@@ -45,6 +47,106 @@ class Dialog:
         return self.state == DialogState.TERMINATED
 
 
+class _DialogRequestLock:
+    """Per-dialog local lock plus an optional Redis lease for multi-worker safety."""
+
+    def __init__(self, local_lock: asyncio.Lock, manager, redis_key: str | None):
+        self._local_lock = local_lock
+        self._manager = manager
+        self._redis_key = redis_key
+        self._token = secrets.token_urlsafe(24) if redis_key else None
+        self._renew_task: asyncio.Task | None = None
+        self._owner_task: asyncio.Task | None = None
+
+    def locked(self) -> bool:
+        return self._local_lock.locked()
+
+    async def __aenter__(self):
+        await self._local_lock.acquire()
+        try:
+            if self._redis_key:
+                await self._acquire_redis_lease()
+                self._owner_task = asyncio.current_task()
+                self._renew_task = asyncio.create_task(
+                    self._renew_redis_lease(),
+                    name=f"sip_dialog_lock_renew:{self._redis_key[-12:]}",
+                )
+            return self
+        except BaseException:
+            self._local_lock.release()
+            raise
+
+    async def _acquire_redis_lease(self) -> None:
+        redis = self._manager._get_redis()
+        if redis is None:
+            raise RuntimeError("Redis is unavailable for SIP dialog request serialization")
+        deadline = time.monotonic() + self._manager._request_lock_wait_seconds
+        while True:
+            try:
+                acquired = await redis.set(
+                    self._redis_key,
+                    self._token,
+                    nx=True,
+                    ex=self._manager._request_lock_lease_seconds,
+                )
+            except Exception as exc:
+                raise RuntimeError("Redis SIP dialog request lock acquisition failed") from exc
+            if acquired:
+                return
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Timed out waiting for SIP dialog request lock")
+            await asyncio.sleep(self._manager._request_lock_poll_seconds)
+
+    async def _renew_redis_lease(self) -> None:
+        redis = self._manager._get_redis()
+        if redis is None:
+            if self._owner_task and not self._owner_task.done():
+                self._owner_task.cancel()
+            return
+        while True:
+            await asyncio.sleep(self._manager._request_lock_renew_seconds)
+            try:
+                renewed = await redis.eval(
+                    "if redis.call('GET', KEYS[1]) == ARGV[1] then "
+                    "return redis.call('EXPIRE', KEYS[1], ARGV[2]) else return 0 end",
+                    1,
+                    self._redis_key,
+                    self._token,
+                    self._manager._request_lock_lease_seconds,
+                )
+            except Exception:
+                renewed = 0
+            if int(renewed or 0) != 1:
+                logger.error("Lost Redis SIP dialog request lock lease; cancelling in-flight request")
+                if self._owner_task and not self._owner_task.done():
+                    self._owner_task.cancel()
+                return
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        try:
+            if self._renew_task is not None:
+                self._renew_task.cancel()
+                await asyncio.gather(self._renew_task, return_exceptions=True)
+            if self._redis_key:
+                redis = self._manager._get_redis()
+                if redis is None:
+                    logger.error("Redis unavailable while releasing SIP dialog request lock")
+                else:
+                    try:
+                        await redis.eval(
+                            "if redis.call('GET', KEYS[1]) == ARGV[1] then "
+                            "return redis.call('DEL', KEYS[1]) else return 0 end",
+                            1,
+                            self._redis_key,
+                            self._token,
+                        )
+                    except Exception as release_error:
+                        logger.error(f"Failed to release Redis SIP dialog request lock: {release_error}")
+        finally:
+            self._local_lock.release()
+        return False
+
+
 class DialogManager:
     def __init__(self, max_dialogs: int | None = None, ttl_seconds: int | None = None):
         """Internal helper:   init  ."""
@@ -67,6 +169,10 @@ class DialogManager:
         self._ttl_seconds = ttl_seconds
         self._global_lock = asyncio.Lock()
         self._cleanup_interval = 300
+        self._request_lock_lease_seconds = 120
+        self._request_lock_renew_seconds = 30
+        self._request_lock_wait_seconds = 15
+        self._request_lock_poll_seconds = 0.1
         self._redis_persist: bool = False
         try:
             from app.core.config import settings
@@ -482,14 +588,18 @@ class DialogManager:
                 return None
             return dialog._lock
 
-    async def acquire_dialog_request_lock(self, call_id: str, from_tag: str, to_tag: str = "") -> asyncio.Lock | None:
-        """Return the per-dialog outbound transaction lock if the dialog is active."""
+    async def acquire_dialog_request_lock(self, call_id: str, from_tag: str, to_tag: str = "") -> _DialogRequestLock | None:
+        """Return a local lock augmented with a Redis lease in multi-worker mode."""
         key = self._key(call_id, from_tag, to_tag)
         async with self._global_lock:
             dialog = self._dialogs.get(key) or (self._dialogs.get(self._key(call_id, from_tag)) if not to_tag else None)
             if dialog is None or dialog.is_terminated():
                 return None
-            return dialog._request_lock
+            redis_key = None
+            if self._redis_persist:
+                digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+                redis_key = f"gb:sip:dialog_request_lock:{digest}"
+            return _DialogRequestLock(dialog._request_lock, self, redis_key)
 
     async def next_cseq(self, call_id: str, from_tag: str, to_tag: str = "", minimum: int = 0) -> int | None:
         """Atomically allocate the next local CSeq, optionally above a known request number."""
