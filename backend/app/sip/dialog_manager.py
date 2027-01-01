@@ -579,6 +579,8 @@ class DialogManager:
         if request_lock is None:
             return dialog
         snapshot = None
+        previous_state = None
+        previous_updated_at = None
         async with request_lock:
             async with self._global_lock:
                 current = self._dialogs.get(key)
@@ -589,15 +591,29 @@ class DialogManager:
                 async with dialog._lock:
                     if dialog.is_terminated():
                         return dialog
+                    previous_state = dialog.state
+                    previous_updated_at = dialog.updated_at
                     dialog.state = DialogState.TERMINATED
                     dialog.updated_at = time.time()
-                    timer_task = dialog.session_data.pop("_session_timer_task", None)
-                    if timer_task is not None and not timer_task.done():
-                        timer_task.cancel()
                     snapshot = self._snapshot_dialog(dialog)
             # Publish the tombstone before releasing the distributed request lock.
             if snapshot:
-                await self._persist_snapshot(snapshot, raise_on_error=self._redis_persist)
+                try:
+                    await self._persist_snapshot(snapshot, raise_on_error=self._redis_persist)
+                except Exception:
+                    # Do not leave a local-only tombstone when Redis rejected it:
+                    # another worker would still observe the old confirmed state.
+                    async with self._global_lock:
+                        async with dialog._lock:
+                            if dialog.state == DialogState.TERMINATED:
+                                dialog.state = previous_state
+                                dialog.updated_at = previous_updated_at
+                    raise
+            async with self._global_lock:
+                async with dialog._lock:
+                    timer_task = dialog.session_data.pop("_session_timer_task", None)
+                    if timer_task is not None and not timer_task.done():
+                        timer_task.cancel()
         return dialog
 
     # W-05 acquire_dialog_lock添加全局锁保护，与其它方法一致
