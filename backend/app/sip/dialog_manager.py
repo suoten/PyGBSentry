@@ -791,10 +791,7 @@ class DialogManager:
                     id(dialog): dialog
                     for dialog in self._dialogs.values()
                     if not dialog.is_terminated()
-                    and (
-                        (dialog.session_data or {}).get("device_id") == gb_id
-                        or (dialog.session_data or {}).get("gb_id") == gb_id
-                    )
+                    and ((dialog.session_data or {}).get("device_id") == gb_id or (dialog.session_data or {}).get("gb_id") == gb_id)
                 }.values()
             )
 
