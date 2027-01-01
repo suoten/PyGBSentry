@@ -688,3 +688,74 @@ async def test_dialog_target_and_session_updates_can_wait_for_redis_persistence(
     assert session_snapshot["session_data"]["session_refresher"] == "uac"
     assert session_snapshot["persist_revision"] > target_snapshot["persist_revision"]
     assert dialog.remote_target == "sip:device@192.0.2.20"
+
+
+@pytest.mark.asyncio
+async def test_redis_remote_cseq_validation_refreshes_and_persists_across_workers(monkeypatch):
+    import asyncio
+    import json
+
+    class SharedRedis:
+        def __init__(self):
+            self.values = {}
+
+        async def set(self, key, value, nx=False, ex=None):
+            if nx and key in self.values:
+                return None
+            self.values[key] = value
+            return True
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def eval(self, script, numkeys, key, *args):
+            if "EXPIRE" in script:
+                return int(self.values.get(key) == args[0])
+            if "DEL" in script:
+                if self.values.get(key) == args[0]:
+                    del self.values[key]
+                    return 1
+                return 0
+            current = self.values.get(key)
+            incoming = json.loads(args[1])
+            if current and json.loads(current).get("persist_revision", 0) >= incoming["persist_revision"]:
+                return 0
+            self.values[key] = args[1]
+            return 1
+
+    redis = SharedRedis()
+    manager = DialogManager()
+    manager._redis_persist = True
+    monkeypatch.setattr(manager, "_get_redis", lambda: redis)
+    await manager.create_dialog("remote-cseq-call", "local-tag")
+    await manager.confirm_dialog("remote-cseq-call", "local-tag", "remote-tag")
+    if manager._pending_persist_tasks:
+        await asyncio.gather(*manager._pending_persist_tasks)
+
+    redis.values["gb:sip:dialog:remote-cseq-call|local-tag|remote-tag"] = json.dumps(
+        {
+            "call_id": "remote-cseq-call",
+            "from_tag": "local-tag",
+            "to_tag": "remote-tag",
+            "state": "confirmed",
+            "persist_revision": 12,
+            "cseq": 4,
+            "local_seq": 4,
+            "remote_seq": 10,
+            "remote_target": "sip:device@192.0.2.77",
+            "route_set": [],
+            "session_data": {},
+        }
+    )
+
+    assert not await manager.update_remote_seq(
+        "remote-cseq-call", "local-tag", 10, to_tag="remote-tag"
+    )
+    dialog = await manager.get_dialog("remote-cseq-call", "local-tag", "remote-tag")
+    assert dialog.remote_seq == 10
+    assert dialog.remote_target == "sip:device@192.0.2.77"
+    persisted = json.loads(
+        redis.values["gb:sip:dialog:remote-cseq-call|local-tag|remote-tag"]
+    )
+    assert persisted["remote_seq"] == 10
+    assert persisted["persist_revision"] >= 12
