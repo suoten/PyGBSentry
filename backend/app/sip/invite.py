@@ -480,12 +480,26 @@ def on_invite_response(
     session_expires_header: str | None = None,
     contact: str | None = None,
 ) -> None:
-    entry = invite_state.invite_pending.pop(call_id, None)
+    # A forked INVITE may produce multiple independent 2xx responses.
+    # Keep the pending record after success so later To-tags can each create
+    # their own confirmed dialog; InviteState.cleanup() bounds its lifetime.
+    entry = invite_state.invite_pending.get(call_id)
     if not entry:
         return
     event, result = entry
+    is_success = 200 <= status_code < 300
+    if is_success:
+        successful_tags = result.setdefault("_successful_to_tags", set())
+        if to_tag:
+            successful_tags.add(to_tag)
+    elif result.get("_successful_to_tags"):
+        # A non-2xx response from another fork must not undo an already
+        # established successful branch or release its shared stream state.
+        return
+    else:
+        invite_state.invite_pending.pop(call_id, None)
     cancel_invite_watchdog(call_id)
-    result["ok"] = 200 <= status_code < 300
+    result["ok"] = is_success or bool(result.get("_successful_to_tags"))
     result["status_code"] = status_code
     result["reason"] = reason
     result["sdp_response"] = sdp_body or ""
