@@ -210,3 +210,17 @@ def _completed_report(tenant_id, file_name):
             }
         ],
     }
+
+
+def test_review_request_rejects_whitespace_only_reason():
+    import pytest
+    from pydantic import ValidationError
+
+    from app.api.v1.endpoints.mp4_vod_review import Mp4VodReviewCreate
+
+    with pytest.raises(ValidationError):
+        Mp4VodReviewCreate(
+            candidate_key="a" * 64,
+            decision="needs_investigation",
+            reason="        ",
+        )
