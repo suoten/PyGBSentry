@@ -61,12 +61,14 @@ def build_mp4_vod_reconciliation_report(
     else:
         try:
             with os.scandir(root) as entries:
-                tenant_names = sorted(
+                disk_tenants = {
                     entry.name
                     for entry in entries
                     if _TENANT_RE.fullmatch(entry.name)
                     and (entry.is_dir(follow_symlinks=False) or entry.is_symlink())
-                )
+                }
+            metadata_tenants = {relative.split("/", 1)[0] for relative in channel_by_file}
+            tenant_names = sorted(disk_tenants | metadata_tenants)
         except OSError as exc:
             return {
                 "scan_status": "unavailable",
