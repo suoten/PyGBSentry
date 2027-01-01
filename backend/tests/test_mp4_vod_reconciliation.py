@@ -30,11 +30,22 @@ def test_reconciliation_marks_untracked_mp4_as_non_actionable_orphan(tmp_path):
     tenant.mkdir()
     (tenant / "0123456789abcdef.mp4").write_bytes(b"video")
 
-    report = build_mp4_vod_reconciliation_report([], str(tmp_path), tenant_id="tenant-a")
+    report = build_mp4_vod_reconciliation_report(
+        [],
+        str(tmp_path),
+        tenant_id="tenant-a",
+        playback_inventory={
+            "status": "complete",
+            "app": "vod",
+            "nodes": [{"node_id": "node-1", "status": "complete"}],
+            "media": [],
+        },
+    )
 
     orphan = next(item for item in report["items"] if item["status"] == "orphan_candidate")
     assert orphan["safe_to_delete"] is False
-    assert "playback_state_not_checked" in orphan["reason"]
+    assert orphan["playback_state"] == "inactive"
+    assert "upload_state_not_checked" in orphan["reason"]
 
 
 def test_reconciliation_does_not_follow_symlinked_tenant_or_file(tmp_path):
