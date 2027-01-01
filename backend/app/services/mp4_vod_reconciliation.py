@@ -38,10 +38,9 @@ def build_mp4_vod_reconciliation_report(
     tenant_id: str | None = None,
     playback_inventory: dict | None = None,
 ) -> dict:
-    """Build a read-only inventory of MP4 metadata and tenant-scoped files.
+    """Build a read-only inventory of MP4 metadata, files, and playback state.
 
-    This deliberately does not query media nodes. Orphan candidates therefore
-    remain non-actionable until a later playback-state reconciliation phase.
+    Orphan candidates remain non-actionable until upload leases are also checked.
     """
     root = Path(storage_root).expanduser().resolve()
     items: list[dict] = []
@@ -63,8 +62,11 @@ def build_mp4_vod_reconciliation_report(
     }
     unknown_mp4_origin = any(
         isinstance(item, dict)
-        and "mp4" in str(item.get("origin_type") or "").lower()
         and not _normalise_media_origin_path(item.get("origin_url", ""))
+        and (
+            not str(item.get("origin_url") or "").strip()
+            or "mp4" in str(item.get("origin_type") or "").lower()
+        )
         for item in active_media
     )
     empty_summary = {
@@ -263,6 +265,11 @@ def build_mp4_vod_reconciliation_report(
                     "channel_id": str(getattr(row, "id", "")),
                     "tenant_id": name,
                     "file_name": relative,
+                    "playback_state": (
+                        "active"
+                        if (playback_app, f"mp4_{getattr(row, 'id', '')}") in active_streams
+                        else ("inactive" if playback_status == "complete" else "unknown")
+                    ),
                     "safe_to_delete": False,
                     "reason": "metadata_exists_but_file_is_missing",
                 }
