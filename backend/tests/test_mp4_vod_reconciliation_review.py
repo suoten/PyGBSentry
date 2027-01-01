@@ -237,9 +237,10 @@ def test_review_request_rejects_whitespace_only_reason():
 async def test_review_submission_fails_closed_when_inventory_is_incomplete(
     db_session, monkeypatch
 ):
+    from types import SimpleNamespace
+
     import pytest
     from fastapi import HTTPException
-    from types import SimpleNamespace
 
     from app.api.v1.endpoints import mp4_vod_review
     from app.api.v1.endpoints.mp4_vod_review import Mp4VodReviewCreate, create_review
