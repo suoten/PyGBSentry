@@ -951,6 +951,7 @@ async def reconcile_mp4_vod_channels(
     playback_inventory = await collect_mp4_playback_inventory(
         eligible_nodes,
         str(settings.VOD_MP4_APP),
+        max_concurrency=settings.VOD_MP4_PLAYBACK_QUERY_CONCURRENCY,
     )
     playback_inventory["app"] = str(settings.VOD_MP4_APP)
 
@@ -960,6 +961,7 @@ async def reconcile_mp4_vod_channels(
         settings.VOD_MP4_DIR,
         tenant_id=tenant_id,
         playback_inventory=playback_inventory,
+        upload_lease_ttl_seconds=settings.VOD_MP4_UPLOAD_LEASE_TTL_SECONDS,
     )
 
 # fmt: on
