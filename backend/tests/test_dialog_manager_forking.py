@@ -1055,3 +1055,31 @@ async def test_critical_dialog_persistence_rejects_uncommitted_redis_results(
 
     with pytest.raises(RuntimeError, match=message):
         await manager._persist_snapshot(snapshot, raise_on_error=True)
+
+
+@pytest.mark.asyncio
+async def test_redis_restore_skips_snapshot_with_mismatched_key_identity(monkeypatch):
+    manager = DialogManager()
+    manager._redis_persist = True
+    snapshots = {
+        "gb:sip:dialog:expected-call|local-tag|remote-tag": {
+            "call_id": "different-call",
+            "from_tag": "local-tag",
+            "to_tag": "remote-tag",
+            "state": "confirmed",
+            "cseq": 77,
+        }
+    }
+
+    class FakeRedis:
+        async def scan(self, cursor, match, count):
+            return (0, list(snapshots)) if cursor == 0 else (0, [])
+
+        async def get(self, key):
+            return json.dumps(snapshots[key])
+
+    monkeypatch.setattr(manager, "_get_redis", lambda: FakeRedis())
+    await manager.restore_from_redis()
+
+    assert await manager.find_by_call_id("expected-call") == []
+    assert await manager.find_by_call_id("different-call") == []
