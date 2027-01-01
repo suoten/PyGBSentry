@@ -56,6 +56,7 @@ class _DialogRequestLock:
         self._dialog = dialog
         self._redis_key = redis_key
         self._token = secrets.token_urlsafe(24) if redis_key else None
+        self._lease_acquired = False
         self._renew_task: asyncio.Task | None = None
         self._owner_task: asyncio.Task | None = None
 
@@ -75,6 +76,8 @@ class _DialogRequestLock:
                 )
             return self
         except BaseException:
+            if self._lease_acquired:
+                await self._release_redis_lease()
             self._local_lock.release()
             raise
 
@@ -94,6 +97,7 @@ class _DialogRequestLock:
             except Exception as exc:
                 raise RuntimeError("Redis SIP dialog request lock acquisition failed") from exc
             if acquired:
+                self._lease_acquired = True
                 return
             if time.monotonic() >= deadline:
                 raise TimeoutError("Timed out waiting for SIP dialog request lock")
@@ -123,25 +127,31 @@ class _DialogRequestLock:
                     self._owner_task.cancel()
                 return
 
+    async def _release_redis_lease(self) -> None:
+        if not self._redis_key or not self._lease_acquired:
+            return
+        redis = self._manager._get_redis()
+        if redis is None:
+            logger.error("Redis unavailable while releasing SIP dialog request lock")
+            return
+        try:
+            await redis.eval(
+                "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+                1,
+                self._redis_key,
+                self._token,
+            )
+        except Exception as release_error:
+            logger.error(f"Failed to release Redis SIP dialog request lock: {release_error}")
+        finally:
+            self._lease_acquired = False
+
     async def __aexit__(self, exc_type, exc, traceback):
         try:
             if self._renew_task is not None:
                 self._renew_task.cancel()
                 await asyncio.gather(self._renew_task, return_exceptions=True)
-            if self._redis_key:
-                redis = self._manager._get_redis()
-                if redis is None:
-                    logger.error("Redis unavailable while releasing SIP dialog request lock")
-                else:
-                    try:
-                        await redis.eval(
-                            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
-                            1,
-                            self._redis_key,
-                            self._token,
-                        )
-                    except Exception as release_error:
-                        logger.error(f"Failed to release Redis SIP dialog request lock: {release_error}")
+            await self._release_redis_lease()
         finally:
             self._local_lock.release()
         return False
