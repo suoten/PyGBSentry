@@ -373,6 +373,8 @@ class DialogManager:
         try:
             cursor = 0
             restored = 0
+            staged_dialogs: dict[str, Dialog] = {}
+            staged_revisions: dict[str, int] = {}
             terminated_fork_groups: set[str] = set()
             while True:
                 cursor, keys = await r.scan(cursor, match="gb:sip:dialog:*", count=200)
@@ -437,17 +439,17 @@ class DialogManager:
                         if data.get("to_tag"):
                             terminated_fork_groups.add(self._key(call_id, from_tag))
                         revision_key = self._key(call_id, from_tag, data.get("to_tag", ""))
-                        self._persist_revisions[revision_key] = max(
-                            self._persist_revisions.get(revision_key, 0),
+                        staged_revisions[revision_key] = max(
+                            staged_revisions.get(revision_key, 0),
                             revision,
                         )
                         continue
                     dialog_key = self._key(call_id, from_tag, data.get("to_tag", ""))
-                    if dialog_key in self._dialogs:
+                    if dialog_key in staged_dialogs:
                         continue
                     revision_key = self._key(call_id, from_tag, data.get("to_tag", ""))
-                    self._persist_revisions[revision_key] = max(
-                        self._persist_revisions.get(revision_key, 0),
+                    staged_revisions[revision_key] = max(
+                        staged_revisions.get(revision_key, 0),
                         int(data.get("persist_revision", 0) or 0),
                     )
                     dialog = Dialog(
@@ -475,7 +477,7 @@ class DialogManager:
             # the early-key anchor so enumeration/capacity accounting does not
             # mistake that persisted alias for an additional dialog.
             forks_by_early_key: dict[str, list[Dialog]] = {}
-            for dialog in self._dialogs.values():
+            for dialog in staged_dialogs.values():
                 if dialog.to_tag:
                     early_key = self._key(dialog.call_id, dialog.from_tag)
                     forks_by_early_key.setdefault(early_key, []).append(dialog)
@@ -490,6 +492,16 @@ class DialogManager:
                     # call after every persisted fork has been terminated.
                     self._dialogs.pop(early_key, None)
 
+            # Publish only after the complete Redis scan succeeds. A failed
+            # scan must not leave a partially restored in-memory dialog table.
+            async with self._global_lock:
+                for revision_key, revision in staged_revisions.items():
+                    self._persist_revisions[revision_key] = max(
+                        self._persist_revisions.get(revision_key, 0),
+                        revision,
+                    )
+                for dialog_key, dialog in staged_dialogs.items():
+                    self._dialogs.setdefault(dialog_key, dialog)
             if restored > 0:
                 logger.info(f"Restored {restored} dialog(s) from Redis")
         except Exception as e:
