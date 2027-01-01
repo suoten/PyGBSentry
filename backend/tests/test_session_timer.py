@@ -454,6 +454,8 @@ class TestForkedInviteResponseLifecycle(unittest.TestCase):
                     result["_successful_to_tags"], {"remote-a", "remote-b"}
                 )
                 self.assertTrue(result["ok"])
+                self.assertEqual(result["to_tag"], "remote-a")
+                self.assertEqual(result["sdp_response"], "sdp-a")
 
                 # A failure from another fork must not turn the successful
                 # INVITE into a global failure or consume its pending record.
