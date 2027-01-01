@@ -1207,6 +1207,11 @@ class DialogManager:
         unique = {id(dialog): dialog for dialog in self._dialogs.values()}
 
         def remove_dialog(target: Dialog) -> None:
+            # Persist a newer tombstone before dropping the in-memory object.
+            # This fences any older fire-and-forget snapshot still in flight.
+            target.state = DialogState.TERMINATED
+            target.updated_at = now
+            self._schedule_persist(self._snapshot_dialog(target))
             for key, dialog in list(self._dialogs.items()):
                 if dialog is target:
                     self._dialogs.pop(key, None)
