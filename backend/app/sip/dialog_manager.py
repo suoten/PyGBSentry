@@ -385,9 +385,17 @@ class DialogManager:
                         data = json.loads(raw if isinstance(raw, str) else raw.decode("utf-8"))
                     except (json.JSONDecodeError, UnicodeDecodeError):
                         continue
-                    call_id = data.get("call_id", "")
-                    from_tag = data.get("from_tag", "")
+                    if not isinstance(data, dict):
+                        logger.warning("Skipping non-object persisted SIP dialog snapshot")
+                        continue
+                    call_id = str(data.get("call_id") or "")
+                    from_tag = str(data.get("from_tag") or "")
+                    to_tag = str(data.get("to_tag") or "")
                     if not call_id or not from_tag:
+                        continue
+                    expected_key = f"gb:sip:dialog:{call_id}|{from_tag}" + (f"|{to_tag}" if to_tag else "")
+                    if key != expected_key:
+                        logger.error("Skipping SIP dialog snapshot whose Redis key does not match its identity")
                         continue
                     state_str = data.get("state", "early")
                     try:
