@@ -874,6 +874,6 @@ async def test_dialog_request_lock_rejects_completion_after_redis_lease_loss(mon
     request_lock = await manager.acquire_dialog_request_lock(
         "lease-loss-call", "local-tag", "remote-tag"
     )
-    async with pytest.raises(RuntimeError, match="lease was lost"):
+    with pytest.raises(RuntimeError, match="lease was lost"):
         async with request_lock:
             redis.values[request_lock._redis_key] = "another-worker-token"
