@@ -147,13 +147,10 @@ async def test_review_submission_revalidates_candidate_and_records_reviewer(
     tenant_id = "tenant-a"
     file_name = "tenant-a/0123456789abcdef.mp4"
     candidate_key = build_mp4_review_candidate_key(tenant_id, file_name)
-    monkeypatch.setattr(
-        mp4_vod_review,
-        "_current_report",
-        lambda db, user: _completed_report(
-            tenant_id, file_name
-        ),
-    )
+    async def fake_current_report(db, user):
+        return _completed_report(tenant_id, file_name)
+
+    monkeypatch.setattr(mp4_vod_review, "_current_report", fake_current_report)
     response = await create_review(
         Mp4VodReviewCreate(
             candidate_key=candidate_key,
