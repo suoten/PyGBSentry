@@ -839,3 +839,41 @@ async def test_cold_worker_restores_redis_dialog_before_bye_cseq_validation(monk
     )
     assert persisted["remote_seq"] == 31
     assert persisted["persist_revision"] > 21
+
+
+@pytest.mark.asyncio
+async def test_dialog_request_lock_rejects_completion_after_redis_lease_loss(monkeypatch):
+    class LeaseRedis:
+        def __init__(self):
+            self.values = {}
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def set(self, key, value, nx=False, ex=None):
+            if nx and key in self.values:
+                return None
+            self.values[key] = value
+            return True
+
+        async def eval(self, script, numkeys, key, *args):
+            if "EXPIRE" in script:
+                return int(self.values.get(key) == args[0])
+            if "DEL" in script and self.values.get(key) == args[0]:
+                del self.values[key]
+                return 1
+            return 0
+
+    redis = LeaseRedis()
+    manager = DialogManager()
+    manager._redis_persist = True
+    monkeypatch.setattr(manager, "_get_redis", lambda: redis)
+    await manager.create_dialog("lease-loss-call", "local-tag")
+    await manager.confirm_dialog("lease-loss-call", "local-tag", "remote-tag")
+
+    request_lock = await manager.acquire_dialog_request_lock(
+        "lease-loss-call", "local-tag", "remote-tag"
+    )
+    async with pytest.raises(RuntimeError, match="lease was lost"):
+        async with request_lock:
+            redis.values[request_lock._redis_key] = "another-worker-token"
