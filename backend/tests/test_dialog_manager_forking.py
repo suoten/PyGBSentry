@@ -979,3 +979,43 @@ async def test_dialog_request_lock_rejects_redis_snapshot_for_different_dialog(m
     assert dialog.state.value == "confirmed"
     assert dialog.local_seq < 99
     assert dialog.remote_seq < 99
+
+
+@pytest.mark.asyncio
+async def test_terminate_dialog_propagates_redis_tombstone_persistence_failure(monkeypatch):
+    class LeaseRedis:
+        def __init__(self):
+            self.values = {}
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def set(self, key, value, nx=False, ex=None):
+            if nx and key in self.values:
+                return None
+            self.values[key] = value
+            return True
+
+        async def eval(self, script, numkeys, key, *args):
+            if "DEL" in script and self.values.get(key) == args[0]:
+                del self.values[key]
+                return 1
+            return 0
+
+    manager = DialogManager()
+    dialog = await manager.create_dialog("tombstone-failure-call", "local-tag")
+    await manager.confirm_dialog("tombstone-failure-call", "local-tag", "remote-tag")
+    redis = LeaseRedis()
+    manager._redis_persist = True
+    monkeypatch.setattr(manager, "_get_redis", lambda: redis)
+
+    async def fail_persist(snapshot, *, raise_on_error=False):
+        raise RuntimeError("Redis SIP dialog state persistence failed")
+
+    monkeypatch.setattr(manager, "_persist_snapshot", fail_persist)
+    with pytest.raises(RuntimeError, match="tombstone persistence failed|state persistence failed"):
+        await manager.terminate_dialog(
+            "tombstone-failure-call", "local-tag", "remote-tag"
+        )
+    assert dialog.is_terminated()
+    assert not any("dialog_request_lock" in key for key in redis.values)
