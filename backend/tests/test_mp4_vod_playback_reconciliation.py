@@ -339,5 +339,6 @@ def test_reconciliation_keeps_expired_upload_lease_uncertain(tmp_path):
     from app.services.mp4_vod_upload_lease import inspect_upload_lease
 
     assert inspect_upload_lease(media_file, ttl_seconds=1, now=200)["state"] == "expired"
-    # The report uses wall clock; the expired lease itself remains on disk and non-deletable.
+    assert report["items"][0]["status"] == "uncertain"
+    assert report["items"][0]["upload_state"] == "expired"
     assert report["items"][0]["safe_to_delete"] is False
