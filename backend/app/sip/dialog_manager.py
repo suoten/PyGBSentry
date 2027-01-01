@@ -640,9 +640,11 @@ class DialogManager:
             return
         try:
             snapshot = json.loads(payload)
-        except (TypeError, ValueError):
-            logger.warning("Ignoring malformed persisted SIP dialog snapshot")
-            return
+            if not isinstance(snapshot, dict):
+                raise ValueError("snapshot must be a JSON object")
+        except (TypeError, ValueError) as exc:
+            logger.error("Refusing SIP dialog operation with malformed persisted snapshot")
+            raise RuntimeError("Persisted SIP dialog snapshot is invalid") from exc
         async with self._global_lock:
             if not any(item is dialog for item in self._dialogs.values()):
                 return
