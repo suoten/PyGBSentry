@@ -29,6 +29,7 @@ async def record_mp4_deletion_approval(
     """Record one independent actor decision under a row lock."""
     if decision not in {"approve", "reject"}:
         raise ApprovalConflict("Unsupported approval decision")
+
     normalized_reason = str(reason or "").strip()
     if len(normalized_reason) < 8:
         raise ApprovalConflict("Approval reason must contain at least 8 characters")
@@ -59,7 +60,9 @@ async def record_mp4_deletion_approval(
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise ApprovalConflict("This user has already reviewed the request") from exc
+        raise ApprovalConflict(
+            "This user has already reviewed the request"
+        ) from exc
 
     if decision == "reject":
         request.status = "rejected"
