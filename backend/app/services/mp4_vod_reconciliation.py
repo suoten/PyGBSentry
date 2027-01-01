@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+# fmt: off
+
 import os
 import re
 from pathlib import Path
@@ -27,9 +29,6 @@ def _normalise_media_origin_path(value: str) -> str | None:
     except OSError:
         return None
 
-
-
-# fmt: off
 
 def build_mp4_vod_reconciliation_report(
     channels: Iterable[object],
