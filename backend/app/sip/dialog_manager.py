@@ -722,7 +722,47 @@ class DialogManager:
         if self._redis_persist:
             dialog = await self.get_dialog(call_id, from_tag, to_tag)
             if dialog is None:
-                return True
+                redis = self._get_redis()
+                if redis is None:
+                    raise RuntimeError("Redis is unavailable while validating remote SIP CSeq")
+                redis_key = f"gb:sip:dialog:{call_id}|{from_tag}" + (f"|{to_tag}" if to_tag else "")
+                try:
+                    payload = await redis.get(redis_key)
+                except Exception as exc:
+                    raise RuntimeError("Redis SIP dialog lookup failed during CSeq validation") from exc
+                if payload:
+                    try:
+                        snapshot = json.loads(payload)
+                        restored = Dialog(
+                            call_id=str(snapshot["call_id"]),
+                            from_tag=str(snapshot["from_tag"]),
+                            to_tag=str(snapshot.get("to_tag") or ""),
+                            cseq=int(snapshot.get("cseq", 1) or 1),
+                            state=DialogState(snapshot.get("state", DialogState.EARLY.value)),
+                            created_at=float(snapshot.get("created_at", time.time()) or time.time()),
+                            updated_at=float(snapshot.get("updated_at", time.time()) or time.time()),
+                            local_seq=int(snapshot.get("local_seq", 1) or 1),
+                            remote_seq=int(snapshot.get("remote_seq", 0) or 0),
+                            remote_target=str(snapshot.get("remote_target") or ""),
+                            route_set=list(snapshot.get("route_set") or []),
+                            secure=bool(snapshot.get("secure", False)),
+                            session_data=dict(snapshot.get("session_data") or {}),
+                        )
+                    except (KeyError, TypeError, ValueError) as exc:
+                        raise RuntimeError("Persisted SIP dialog snapshot is invalid during CSeq validation") from exc
+                    async with self._global_lock:
+                        existing = self._dialogs.get(key)
+                        if existing is None:
+                            self._dialogs[key] = restored
+                            self._persist_revisions[key] = max(
+                                self._persist_revisions.get(key, 0),
+                                int(snapshot.get("persist_revision", 0) or 0),
+                            )
+                            dialog = restored
+                        else:
+                            dialog = existing
+                else:
+                    return True
             request_lock = await self.acquire_dialog_request_lock(call_id, from_tag, to_tag)
             if request_lock is None:
                 return False
