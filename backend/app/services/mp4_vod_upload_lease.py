@@ -5,6 +5,8 @@ operator review, never authorization to delete the corresponding media file.
 """
 from __future__ import annotations
 
+# fmt: off
+
 import json
 import os
 import secrets
@@ -155,3 +157,4 @@ def inspect_upload_lease(
         "age_seconds": age,
         "safe_to_delete": False,
     }
+# fmt: on
