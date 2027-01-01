@@ -693,17 +693,31 @@ def _open_vod_mp4_file(path: str):
         raise
 
 
-def _finish_vod_mp4_upload(output, path: str, *, remove: bool = False) -> None:
-    """Close an upload handle before optionally removing its incomplete file."""
-    try:
-        if output is not None:
+def _finish_vod_mp4_upload(output, path: str, *, remove: bool = False) -> bool:
+    """Close an upload handle and remove its incomplete file when owned.
+
+    Cleanup failures are logged and reported to the caller without masking the
+    upload's original exception. A missing file is already-cleaned state.
+    """
+    cleanup_ok = True
+    if output is not None:
+        try:
             output.close()
-    finally:
-        if remove and output is not None:
-            try:
-                _os.remove(path)
-            except OSError:
-                pass
+        except Exception:
+            cleanup_ok = False
+            logger.exception("[Mp4Vod] failed to close incomplete upload handle")
+
+    # A file is owned by this request only after exclusive creation succeeded.
+    if remove and output is not None:
+        try:
+            _os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            cleanup_ok = False
+            logger.exception("[Mp4Vod] failed to remove incomplete upload file: {}", path)
+
+    return cleanup_ok
 
 
 def _remove_vod_mp4_file(path: str) -> bool:

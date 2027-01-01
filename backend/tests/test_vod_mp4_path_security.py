@@ -127,3 +127,48 @@ def test_failed_mp4_file_creation_does_not_remove_unowned_path(tmp_path, monkeyp
     vod._finish_vod_mp4_upload(None, str(path), remove=True)
 
     assert removed == []
+
+
+def test_failed_upload_cleanup_reports_remove_error_without_masking(tmp_path, monkeypatch):
+    path = tmp_path / "incomplete.mp4"
+    errors = []
+
+    class OpenUpload:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    output = OpenUpload()
+
+    def fail_remove(target):
+        assert output.closed
+        raise PermissionError("permission denied")
+
+    monkeypatch.setattr(vod._os, "remove", fail_remove)
+    monkeypatch.setattr(vod.logger, "exception", lambda *args, **kwargs: errors.append((args, kwargs)))
+
+    assert vod._finish_vod_mp4_upload(output, str(path), remove=True) is False
+    assert output.closed is True
+    assert len(errors) == 1
+    assert "failed to remove incomplete upload file" in errors[0][0][0]
+
+
+def test_failed_upload_cleanup_attempts_remove_after_close_error(tmp_path, monkeypatch):
+    path = tmp_path / "incomplete.mp4"
+    removed = []
+    errors = []
+
+    class BrokenUpload:
+        def close(self):
+            raise OSError("close failed")
+
+    def remove_after_close_error(target):
+        removed.append(target)
+
+    monkeypatch.setattr(vod._os, "remove", remove_after_close_error)
+    monkeypatch.setattr(vod.logger, "exception", lambda *args, **kwargs: errors.append((args, kwargs)))
+
+    assert vod._finish_vod_mp4_upload(BrokenUpload(), str(path), remove=True) is False
+    assert removed == [str(path)]
+    assert len(errors) == 1
