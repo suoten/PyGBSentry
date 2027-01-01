@@ -304,7 +304,7 @@ class DialogManager:
                     if decoded.state == 'terminated' and incoming.state ~= 'terminated' then
                         return 0
                     end
-                    if current_revision >= tonumber(ARGV[3]) then
+                    if incoming.state ~= 'terminated' and current_revision >= tonumber(ARGV[3]) then
                         return 0
                     end
                 end
