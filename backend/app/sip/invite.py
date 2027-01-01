@@ -3243,9 +3243,7 @@ class SipInvite:
 
             contact_target = _sip_name_addr_uri(response_result["contact"])
             if contact_target:
-                updated = await dialog_manager.update_remote_target(
-                    call_id, from_tag, contact_target, to_tag, persist_immediately=True
-                )
+                updated = await dialog_manager.update_remote_target(call_id, from_tag, contact_target, to_tag, persist_immediately=True)
                 if not updated:
                     logger.warning(f"send_session_refresh_reinvite: dialog disappeared while updating target call_id={call_id} to_tag={to_tag}")
                     return False
@@ -3258,9 +3256,7 @@ class SipInvite:
                         updates = {"session_expires": negotiated_expires}
                         if negotiated_refresher:
                             updates["session_refresher"] = negotiated_refresher
-                        await dialog_manager.update_session_data(
-                            call_id, from_tag, updates, to_tag, persist_immediately=True
-                        )
+                        await dialog_manager.update_session_data(call_id, from_tag, updates, to_tag, persist_immediately=True)
                 except Exception as negotiation_err:
                     logger.warning(f"send_session_refresh_reinvite: invalid Session-Expires response call_id={call_id}: {negotiation_err}")
                     return False
