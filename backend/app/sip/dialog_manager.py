@@ -417,7 +417,10 @@ class DialogManager:
                     ):
                         logger.error("Skipping SIP dialog snapshot with invalid sequence or revision fields")
                         continue
-                    timestamps = (data.get("created_at"), data.get("updated_at"))
+                    timestamps = (
+                        data.get("created_at", time.time()),
+                        data.get("updated_at", time.time()),
+                    )
                     if any(
                         isinstance(value, bool)
                         or not isinstance(value, (int, float))
