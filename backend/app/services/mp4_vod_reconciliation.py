@@ -4,9 +4,29 @@ import os
 import re
 from pathlib import Path
 from typing import Iterable
+from urllib.parse import unquote, urlparse
 
 _TENANT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _FILE_RE = re.compile(r"^[A-Fa-f0-9]{16}\.mp4$")
+
+def _normalise_media_origin_path(value: str) -> str | None:
+    """Return a canonical absolute path for a file-backed ZLM media origin."""
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    parsed = urlparse(raw)
+    if parsed.scheme:
+        if parsed.scheme.lower() != "file":
+            return None
+        raw = unquote(parsed.path)
+    path = Path(raw)
+    if not path.is_absolute():
+        return None
+    try:
+        return str(path.resolve(strict=False))
+    except OSError:
+        return None
+
 
 
 # fmt: off
@@ -16,6 +36,7 @@ def build_mp4_vod_reconciliation_report(
     storage_root: str,
     *,
     tenant_id: str | None = None,
+    playback_inventory: dict | None = None,
 ) -> dict:
     """Build a read-only inventory of MP4 metadata and tenant-scoped files.
 
@@ -24,19 +45,43 @@ def build_mp4_vod_reconciliation_report(
     """
     root = Path(storage_root).expanduser().resolve()
     items: list[dict] = []
+    inventory = playback_inventory or {}
+    playback_status = str(inventory.get("status") or "not_checked")
+    playback_app = str(inventory.get("app") or "")
+    active_media = inventory.get("media") if isinstance(inventory.get("media"), list) else []
+    active_streams = {
+        (str(item.get("app") or ""), str(item.get("stream") or ""))
+        for item in active_media
+        if isinstance(item, dict) and item.get("stream")
+    }
+    active_paths = {
+        path
+        for item in active_media
+        if isinstance(item, dict)
+        for path in [_normalise_media_origin_path(item.get("origin_url", ""))]
+        if path
+    }
+    unknown_mp4_origin = any(
+        isinstance(item, dict)
+        and "mp4" in str(item.get("origin_type") or "").lower()
+        and not _normalise_media_origin_path(item.get("origin_url", ""))
+        for item in active_media
+    )
     empty_summary = {
         "consistent": 0,
         "missing_file": 0,
         "orphan_candidate": 0,
+        "active_playback": 0,
         "uncertain": 0,
     }
     if not root.exists() or not root.is_dir():
         return {
             "scan_status": "unavailable",
-            "playback_state": "not_checked",
+            "playback_state": playback_status,
             "safe_to_delete": False,
             "summary": empty_summary,
             "items": [],
+            "playback_nodes": inventory.get("nodes", []),
             "warning": "MP4 storage root is missing or is not a directory",
         }
 
@@ -85,6 +130,7 @@ def build_mp4_vod_reconciliation_report(
                 "safe_to_delete": False,
                 "summary": empty_summary,
                 "items": [],
+                "playback_nodes": inventory.get("nodes", []),
                 "warning": (
                     f"Unable to enumerate MP4 storage root: {type(exc).__name__}"
                 ),
@@ -164,16 +210,27 @@ def build_mp4_vod_reconciliation_report(
                     }
                 )
             elif relative not in channel_by_file:
+                abs_file = str((root / relative).resolve(strict=False))
+                if abs_file in active_paths:
+                    status = "active_playback"
+                    item_playback_state = "active"
+                    reason = "file_path_is_referenced_by_active_media"
+                elif unknown_mp4_origin or playback_status in {"partial", "unavailable", "not_checked"}:
+                    status = "uncertain"
+                    item_playback_state = "unknown"
+                    reason = "playback_inventory_incomplete_or_mp4_origin_unmapped"
+                else:
+                    status = "orphan_candidate"
+                    item_playback_state = "inactive"
+                    reason = "no_channel_metadata_or_active_media_path_match; upload_state_not_checked"
                 items.append(
                     {
-                        "status": "orphan_candidate",
+                        "status": status,
                         "tenant_id": name,
                         "file_name": relative,
+                        "playback_state": item_playback_state,
                         "safe_to_delete": False,
-                        "reason": (
-                            "no_channel_metadata; "
-                            "upload_and_playback_state_not_checked"
-                        ),
+                        "reason": reason,
                     }
                 )
             else:
@@ -185,6 +242,11 @@ def build_mp4_vod_reconciliation_report(
                         "tenant_id": name,
                         "file_name": relative,
                         "file_size": int(getattr(row, "file_size", 0) or 0),
+                        "playback_state": (
+                            "active"
+                            if (playback_app, f"mp4_{getattr(row, 'id', '')}") in active_streams
+                            else ("inactive" if playback_status == "complete" else "unknown")
+                        ),
                         "safe_to_delete": False,
                         "reason": "metadata_and_regular_file_present",
                     }
@@ -208,7 +270,7 @@ def build_mp4_vod_reconciliation_report(
 
     counts = {
         key: sum(item["status"] == key for item in items)
-        for key in ("consistent", "missing_file", "orphan_candidate", "uncertain")
+        for key in ("consistent", "missing_file", "orphan_candidate", "active_playback", "uncertain")
     }
     return {
         "scan_status": "partial" if scan_errors else "complete",
