@@ -32,6 +32,9 @@ class Dialog:
     secure: bool = False
     session_data: dict = field(default_factory=dict)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+    # Serialize outbound in-dialog transactions (e.g. Session refresh vs BYE)
+    # independently from the short-lived state mutation lock above.
+    _request_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     def is_confirmed(self) -> bool:
         """Check whether confirmed."""
@@ -472,6 +475,19 @@ class DialogManager:
             if not dialog:
                 return None
             return dialog._lock
+
+    async def acquire_dialog_request_lock(
+        self, call_id: str, from_tag: str, to_tag: str = ""
+    ) -> asyncio.Lock | None:
+        """Return the per-dialog outbound transaction lock if the dialog is active."""
+        key = self._key(call_id, from_tag, to_tag)
+        async with self._global_lock:
+            dialog = self._dialogs.get(key) or (
+                self._dialogs.get(self._key(call_id, from_tag)) if not to_tag else None
+            )
+            if dialog is None or dialog.is_terminated():
+                return None
+            return dialog._request_lock
 
     async def next_cseq(self, call_id: str, from_tag: str, to_tag: str = "", minimum: int = 0) -> int | None:
         """Atomically allocate the next local CSeq, optionally above a known request number."""
