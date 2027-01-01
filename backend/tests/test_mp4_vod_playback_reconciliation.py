@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -116,6 +117,34 @@ async def test_playback_inventory_marks_partial_when_one_storage_node_is_unreach
 
     assert result["status"] == "partial"
     assert [item["status"] for item in result["nodes"]] == ["complete", "unavailable"]
+
+
+@pytest.mark.asyncio
+async def test_playback_inventory_bounds_node_query_concurrency(monkeypatch):
+    active = 0
+    maximum_active = 0
+
+    class SlowClient:
+        async def post(self, _url, *, data, timeout):
+            nonlocal active, maximum_active
+            active += 1
+            maximum_active = max(maximum_active, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+            return _Response()
+
+    async def get_client():
+        return SlowClient()
+
+    monkeypatch.setattr(mp4_vod_playback, "_get_zlm_client", get_client)
+    result = await mp4_vod_playback.collect_mp4_playback_inventory(
+        [_node(f"node-{index}") for index in range(6)],
+        "vod",
+        max_concurrency=2,
+    )
+
+    assert result["status"] == "complete"
+    assert maximum_active == 2
 
 
 @pytest.mark.asyncio
@@ -339,6 +368,40 @@ def test_reconciliation_keeps_expired_upload_lease_uncertain(tmp_path):
     from app.services.mp4_vod_upload_lease import inspect_upload_lease
 
     assert inspect_upload_lease(media_file, ttl_seconds=1, now=200)["state"] == "expired"
+    assert report["items"][0]["status"] == "uncertain"
+    assert report["items"][0]["upload_state"] == "expired"
+    assert report["items"][0]["safe_to_delete"] is False
+
+
+def test_reconciliation_uses_configured_upload_lease_ttl(tmp_path):
+    import time
+
+    from app.services.mp4_vod_upload_lease import create_upload_lease
+
+    tenant = tmp_path / "tenant-a"
+    tenant.mkdir()
+    media_file = tenant / "0123456789abcdef.mp4"
+    media_file.write_bytes(b"partial")
+    create_upload_lease(
+        media_file,
+        tenant_id="tenant-a",
+        file_name="tenant-a/0123456789abcdef.mp4",
+        now=time.time() - 10,
+    )
+
+    report = build_mp4_vod_reconciliation_report(
+        [],
+        str(tmp_path),
+        tenant_id="tenant-a",
+        playback_inventory={
+            "status": "complete",
+            "app": "vod",
+            "nodes": [{"node_id": "node-1", "status": "complete"}],
+            "media": [],
+        },
+        upload_lease_ttl_seconds=5,
+    )
+
     assert report["items"][0]["status"] == "uncertain"
     assert report["items"][0]["upload_state"] == "expired"
     assert report["items"][0]["safe_to_delete"] is False

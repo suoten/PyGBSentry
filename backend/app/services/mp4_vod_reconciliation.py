@@ -38,6 +38,7 @@ def build_mp4_vod_reconciliation_report(
     *,
     tenant_id: str | None = None,
     playback_inventory: dict | None = None,
+    upload_lease_ttl_seconds: int = 900,
 ) -> dict:
     """Build a read-only inventory of MP4 metadata, files, and playback state.
 
@@ -47,7 +48,10 @@ def build_mp4_vod_reconciliation_report(
     root = Path(storage_root).expanduser().resolve()
 
     def _inspect_lease(relative_name: str) -> dict:
-        lease = inspect_upload_lease(root / relative_name)
+        lease = inspect_upload_lease(
+            root / relative_name,
+            ttl_seconds=max(1, int(upload_lease_ttl_seconds)),
+        )
         if lease.get("state") != "none" and (
             lease.get("tenant_id") != relative_name.split("/", 1)[0]
             or lease.get("file_name") != relative_name
