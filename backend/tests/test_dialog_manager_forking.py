@@ -381,3 +381,46 @@ async def test_next_cseq_rejects_terminated_dialog():
     assert await manager.next_cseq(
         "terminated-cseq", "local-tag", "remote-a", minimum=9
     ) is None
+
+
+@pytest.mark.asyncio
+async def test_outbound_request_locks_are_scoped_to_each_dialog_fork():
+    manager = DialogManager()
+    await manager.create_dialog("fork-request-lock", "local-tag")
+    await manager.confirm_dialog("fork-request-lock", "local-tag", "remote-a")
+    await manager.confirm_dialog("fork-request-lock", "local-tag", "remote-b")
+
+    first = await manager.acquire_dialog_request_lock(
+        "fork-request-lock", "local-tag", "remote-a"
+    )
+    first_again = await manager.acquire_dialog_request_lock(
+        "fork-request-lock", "local-tag", "remote-a"
+    )
+    second = await manager.acquire_dialog_request_lock(
+        "fork-request-lock", "local-tag", "remote-b"
+    )
+
+    assert first is not None
+    assert first is first_again
+    assert second is not None
+    assert second is not first
+
+    async with first:
+        assert first.locked()
+        assert not second.locked()
+
+
+@pytest.mark.asyncio
+async def test_outbound_request_lock_is_unavailable_after_dialog_termination():
+    manager = DialogManager()
+    await manager.create_dialog("terminated-request-lock", "local-tag")
+    await manager.confirm_dialog("terminated-request-lock", "local-tag", "remote-a")
+
+    assert await manager.acquire_dialog_request_lock(
+        "terminated-request-lock", "local-tag", "remote-a"
+    ) is not None
+    await manager.terminate_dialog("terminated-request-lock", "local-tag", "remote-a")
+
+    assert await manager.acquire_dialog_request_lock(
+        "terminated-request-lock", "local-tag", "remote-a"
+    ) is None
