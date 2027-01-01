@@ -1188,3 +1188,42 @@ async def test_dialog_eviction_persists_newer_tombstone(monkeypatch):
     assert dialog.state is DialogState.TERMINATED
     assert snapshots[-1]["state"] == DialogState.TERMINATED.value
     assert snapshots[-1]["persist_revision"] > first_revision
+
+
+@pytest.mark.asyncio
+async def test_eviction_tombstone_rejects_delayed_older_snapshot(monkeypatch):
+    manager = DialogManager()
+    manager._redis_persist = True
+    pending = []
+    stored = {}
+
+    class FakeRedis:
+        async def eval(self, script, numkeys, key, ttl, payload, revision):
+            current = stored.get(key)
+            if current:
+                current_revision = json.loads(current).get("persist_revision", 0)
+                if current_revision >= int(revision):
+                    return 0
+            stored[key] = payload
+            return 1
+
+    redis = FakeRedis()
+    monkeypatch.setattr(manager, "_get_redis", lambda: redis)
+    monkeypatch.setattr(manager, "_schedule_persist", pending.append)
+
+    dialog = await manager.create_dialog("eviction-race-call", "local-tag")
+    old_snapshot = pending[-1]
+    dialog.updated_at = 0
+    await manager._evict_oldest()
+    tombstone = pending[-1]
+
+    assert tombstone["state"] == DialogState.TERMINATED.value
+    assert tombstone["persist_revision"] > old_snapshot["persist_revision"]
+
+    # The eviction tombstone reaches Redis before an older queued snapshot.
+    await manager._persist_snapshot(tombstone)
+    await manager._persist_snapshot(old_snapshot)
+
+    saved = json.loads(stored["gb:sip:dialog:eviction-race-call|local-tag"])
+    assert saved["state"] == DialogState.TERMINATED.value
+    assert saved["persist_revision"] == tombstone["persist_revision"]
