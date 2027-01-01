@@ -878,15 +878,15 @@ async def reconcile_mp4_vod_channels(
         list_db_media_nodes,
     )
     from app.models.mp4_vod import Mp4VodChannel
-    from app.services.mp4_vod_playback import (
-        collect_mp4_playback_inventory,
-    )
+    from app.services.mp4_vod_playback import collect_mp4_playback_inventory
     from app.services.mp4_vod_reconciliation import (
         build_mp4_vod_reconciliation_report,
     )
 
     tenant_id = (
-        None if current_user.is_superuser else (current_user.tenant_id or "default")
+        None
+        if current_user.is_superuser
+        else (current_user.tenant_id or "default")
     )
     stmt = select(Mp4VodChannel)
     if tenant_id is not None:
