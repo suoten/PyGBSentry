@@ -240,6 +240,12 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
         except Exception as _ack_err:
             # R24-07: 3xx ACK 失败会违反 RFC 3261 §13.2.2.4 并可能导致对端重传，提升至 WARNING
             logger.warning(f"ACK for 3xx response failed (call_id={call_id}): {_ack_err}")
+        # Once another fork has completed successfully, a 3xx from a
+        # different branch must be ACKed but must not trigger a new global
+        # redirect INVITE for the established call.
+        _pending_fork = invite_module.invite_state.invite_pending.get(call_id)
+        if _pending_fork and _pending_fork[1].get("_successful_to_tags"):
+            return
         # GB2 3xx重定向自动跟随 — RFC 3261 Section 8.1.3.4
         contact_header = message.get_header("Contact") or message.get_header("m") or ""
         if contact_header:
@@ -543,8 +549,12 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
             session_expires_header=message.get_header("Session-Expires"),
             contact=message.get_header("Contact") or message.get_header("m"),
         )
+        if status_code >= 300 and has_successful_fork:
+            # ACK has already been sent above; do not run redirect/failure
+            # cleanup against a call that has an established successful fork.
+            return
         # C-19 4xx-6xx错误处理 — 原elif分支因call_id非空为死代码，移入此分支
-        if status_code >= 400 and not has_successful_fork:
+        if status_code >= 400:
             # C-25 清理对讲pending条目，否则_talk_pending永不释放
             try:
                 from app.sip import talk as _talk_mod
