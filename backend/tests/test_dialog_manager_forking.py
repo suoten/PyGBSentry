@@ -490,3 +490,66 @@ async def test_device_termination_waits_for_inflight_dialog_request():
 
     assert terminated == [dialog]
     assert dialog.state is DialogState.TERMINATED
+
+
+@pytest.mark.asyncio
+async def test_redis_dialog_request_lock_serializes_separate_managers(monkeypatch):
+    import asyncio
+
+    class SharedRedis:
+        def __init__(self):
+            self.values = {}
+
+        async def set(self, key, value, nx=False, ex=None):
+            if nx and key in self.values:
+                return None
+            self.values[key] = value
+            return True
+
+        async def eval(self, script, numkeys, key, token, *args):
+            if self.values.get(key) != token:
+                return 0
+            if "EXPIRE" in script:
+                return 1
+            if "DEL" in script:
+                del self.values[key]
+                return 1
+            return 0
+
+    redis = SharedRedis()
+    managers = [DialogManager(), DialogManager()]
+    for manager in managers:
+        manager._redis_persist = True
+        monkeypatch.setattr(manager, "_get_redis", lambda redis=redis: redis)
+        await manager.create_dialog("shared-lock-call", "local-tag")
+        await manager.confirm_dialog("shared-lock-call", "local-tag", "remote-tag")
+
+    first = await managers[0].acquire_dialog_request_lock(
+        "shared-lock-call", "local-tag", "remote-tag"
+    )
+    second = await managers[1].acquire_dialog_request_lock(
+        "shared-lock-call", "local-tag", "remote-tag"
+    )
+    assert first is not None
+    assert second is not None
+
+    entered = []
+
+    async def hold_first():
+        async with first:
+            entered.append("first")
+            await asyncio.sleep(0.05)
+
+    async def hold_second():
+        async with second:
+            entered.append("second")
+
+    first_task = asyncio.create_task(hold_first())
+    await asyncio.sleep(0)
+    second_task = asyncio.create_task(hold_second())
+    await asyncio.sleep(0.02)
+    assert entered == ["first"]
+
+    await asyncio.gather(first_task, second_task)
+    assert entered == ["first", "second"]
+    assert not redis.values
