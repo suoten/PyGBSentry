@@ -9,6 +9,7 @@ from typing import Iterable
 from urllib.parse import unquote, urlparse
 
 from app.services.mp4_vod_upload_lease import inspect_upload_lease
+from app.services.mp4_vod_reconciliation_review import build_mp4_review_candidate_key
 
 _TENANT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _FILE_RE = re.compile(r"^[A-Fa-f0-9]{16}\.mp4$")
@@ -264,17 +265,20 @@ def build_mp4_vod_reconciliation_report(
                     status = "orphan_candidate"
                     item_playback_state = "inactive"
                     reason = "no_channel_metadata_or_active_media_path_match; no_active_upload_lease_observed"
-                items.append(
-                    {
-                        "status": status,
-                        "tenant_id": name,
-                        "file_name": relative,
-                        "playback_state": item_playback_state,
-                        **lease_fields,
-                        "safe_to_delete": False,
-                        "reason": reason,
-                    }
-                )
+                candidate_item = {
+                    "status": status,
+                    "tenant_id": name,
+                    "file_name": relative,
+                    "playback_state": item_playback_state,
+                    **lease_fields,
+                    "safe_to_delete": False,
+                    "reason": reason,
+                }
+                if status == "orphan_candidate":
+                    candidate_item["candidate_key"] = build_mp4_review_candidate_key(
+                        name, relative
+                    )
+                items.append(candidate_item)
             else:
                 row = channel_by_file[relative]
                 abs_file = str((root / relative).resolve(strict=False))
