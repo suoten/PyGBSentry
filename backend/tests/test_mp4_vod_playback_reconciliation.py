@@ -257,3 +257,87 @@ def test_reconciliation_keeps_unmapped_mp4_origin_uncertain(tmp_path):
     )
 
     assert report["items"][0]["status"] == "uncertain"
+
+
+def test_reconciliation_marks_orphan_with_active_upload_lease(tmp_path):
+    from app.services.mp4_vod_upload_lease import create_upload_lease
+
+    tenant = tmp_path / "tenant-a"
+    tenant.mkdir()
+    media_file = tenant / "0123456789abcdef.mp4"
+    media_file.write_bytes(b"partial")
+    create_upload_lease(
+        media_file,
+        tenant_id="tenant-a",
+        file_name="tenant-a/0123456789abcdef.mp4",
+    )
+
+    report = build_mp4_vod_reconciliation_report(
+        [],
+        str(tmp_path),
+        tenant_id="tenant-a",
+        playback_inventory={
+            "status": "complete",
+            "app": "vod",
+            "nodes": [{"node_id": "node-1", "status": "complete"}],
+            "media": [],
+        },
+    )
+
+    item = report["items"][0]
+    assert item["status"] == "active_upload"
+    assert item["upload_state"] == "active"
+    assert item["safe_to_delete"] is False
+    assert report["summary"]["active_upload"] == 1
+
+
+def test_reconciliation_reports_upload_lease_before_first_file_chunk(tmp_path):
+    from app.services.mp4_vod_upload_lease import create_upload_lease
+
+    tenant = tmp_path / "tenant-a"
+    tenant.mkdir()
+    media_file = tenant / "0123456789abcdef.mp4"
+    create_upload_lease(
+        media_file,
+        tenant_id="tenant-a",
+        file_name="tenant-a/0123456789abcdef.mp4",
+    )
+
+    report = build_mp4_vod_reconciliation_report(
+        [],
+        str(tmp_path),
+        tenant_id="tenant-a",
+        playback_inventory={"status": "complete", "app": "vod", "nodes": [], "media": []},
+    )
+
+    assert report["items"][0]["status"] == "active_upload"
+    assert report["items"][0]["file_name"] == "tenant-a/0123456789abcdef.mp4"
+    assert report["safe_to_delete"] is False
+
+
+def test_reconciliation_keeps_expired_upload_lease_uncertain(tmp_path):
+    from app.services.mp4_vod_upload_lease import create_upload_lease
+
+    tenant = tmp_path / "tenant-a"
+    tenant.mkdir()
+    media_file = tenant / "0123456789abcdef.mp4"
+    media_file.write_bytes(b"partial")
+    create_upload_lease(
+        media_file,
+        tenant_id="tenant-a",
+        file_name="tenant-a/0123456789abcdef.mp4",
+        now=100,
+    )
+
+    report = build_mp4_vod_reconciliation_report(
+        [],
+        str(tmp_path),
+        tenant_id="tenant-a",
+        playback_inventory={"status": "complete", "app": "vod", "nodes": [], "media": []},
+    )
+    # Make the marker stale without relying on wall-clock timing.
+    from app.services.mp4_vod_upload_lease import inspect_upload_lease
+
+    assert inspect_upload_lease(media_file, ttl_seconds=1, now=200)["state"] == "expired"
+    # The report uses wall clock; the expired lease itself remains on disk and non-deletable.
+    assert report["items"][0]["safe_to_delete"] is False
