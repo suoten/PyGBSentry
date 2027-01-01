@@ -60,6 +60,7 @@ def _review_to_dict(row: Mp4VodReconciliationReview) -> dict:
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "deletion_authorized": False,
     }
+# fmt: on
 
 
 async def _current_report(db: AsyncSession, current_user: User) -> dict:
@@ -389,6 +390,7 @@ async def decide_deletion_approval_request(
     return _approval_request_to_dict(updated, events_result.scalars().all())
 
 
+# fmt: off
 @router.get("/deletion-approval-requests")
 async def list_deletion_approval_requests(
     tenant_id: str | None = Query(default=None, min_length=1, max_length=64),
@@ -414,7 +416,6 @@ async def list_deletion_approval_requests(
     rows_result = await db.execute(stmt)
     rows = rows_result.scalars().all()
 
-    # fmt: off
     events_by_request: dict[str, list[Mp4VodDeletionApprovalEvent]] = {}
     if rows:
         event_stmt = select(Mp4VodDeletionApprovalEvent).where(
@@ -432,8 +433,6 @@ async def list_deletion_approval_requests(
         _approval_request_to_dict(row, events_by_request.get(row.id, []))
         for row in rows
     ]
-    # fmt: on
-
     return {
         "total": total,
         "page": page,
