@@ -459,9 +459,7 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
             record_route = message.get_header("Record-Route") or ""
             route_set = invite_module._uac_route_set(record_route) if record_route else []
             if remote_target:
-                ack_uri, ack_route, next_hop_uri = invite_module._dialog_route_plan(
-                    remote_target, route_set
-                )
+                ack_uri, ack_route, next_hop_uri = invite_module._dialog_route_plan(remote_target, route_set)
                 req.uri = ack_uri
                 if ack_route:
                     req.headers["Route"] = ack_route
@@ -518,9 +516,7 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
     to_tag = _extract_tag(message.get_header("To"))
     if call_id:
         pending_entry = invite_module.invite_state.invite_pending.get(call_id)
-        has_successful_fork = bool(
-            pending_entry and pending_entry[1].get("_successful_to_tags")
-        )
+        has_successful_fork = bool(pending_entry and pending_entry[1].get("_successful_to_tags"))
         _REDIRECT_COUNTS.pop(call_id, None)  # C-16 INVITE最终完成时清理重定向计数器，防止内存泄漏
         try:
             invite_module.cancel_invite_watchdog(call_id)
