@@ -157,6 +157,16 @@ async def test_review_list_is_tenant_scoped(db_session):
     assert {item["tenant_id"] for item in response["items"]} == {"tenant-a"}
     assert response["deletion_authorized"] is False
 
+    admin_response = await list_reviews(
+        tenant_id=None,
+        candidate_key=candidate_key,
+        page=1,
+        page_size=50,
+        db=db_session,
+        current_user=SimpleNamespace(is_superuser=True, tenant_id=None),
+    )
+    assert admin_response["total"] == 2
+
 
 async def test_review_submission_revalidates_candidate_and_records_reviewer(
     db_session, monkeypatch
@@ -222,3 +232,39 @@ def test_review_request_rejects_whitespace_only_reason():
             decision="needs_investigation",
             reason="        ",
         )
+
+
+async def test_review_submission_fails_closed_when_inventory_is_incomplete(
+    db_session, monkeypatch
+):
+    import pytest
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+
+    from app.api.v1.endpoints import mp4_vod_review
+    from app.api.v1.endpoints.mp4_vod_review import Mp4VodReviewCreate, create_review
+
+    async def incomplete_report(db, user):
+        return {
+            "scan_status": "partial",
+            "playback_state": "complete",
+            "items": [],
+        }
+
+    monkeypatch.setattr(mp4_vod_review, "_current_report", incomplete_report)
+    with pytest.raises(HTTPException) as exc:
+        await create_review(
+            Mp4VodReviewCreate(
+                candidate_key="a" * 64,
+                decision="needs_investigation",
+                reason="Waiting for complete inventory",
+            ),
+            db=db_session,
+            current_user=SimpleNamespace(
+                is_superuser=False,
+                tenant_id="tenant-a",
+                id="reviewer-id",
+                username="reviewer",
+            ),
+        )
+    assert exc.value.status_code == 409
