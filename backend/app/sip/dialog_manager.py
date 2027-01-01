@@ -671,12 +671,21 @@ class DialogManager:
             await self._persist_snapshot(snapshot, raise_on_error=self._redis_persist)
         return cseq
 
-    async def update_remote_target(self, call_id: str, from_tag: str, remote_target: str, to_tag: str = "") -> bool:
-        """Atomically update a confirmed dialog's remote target after a target-refresh response."""
+    async def update_remote_target(
+        self,
+        call_id: str,
+        from_tag: str,
+        remote_target: str,
+        to_tag: str = "",
+        *,
+        persist_immediately: bool = False,
+    ) -> bool:
+        """Update a dialog target, optionally waiting for its Redis snapshot."""
         target = str(remote_target or "").strip()
         if not target:
             return False
         key = self._key(call_id, from_tag, to_tag)
+        snapshot = None
         async with self._global_lock:
             dialog = self._dialogs.get(key)
             if dialog is None or dialog.is_terminated():
@@ -684,8 +693,12 @@ class DialogManager:
             async with dialog._lock:
                 dialog.remote_target = target
                 dialog.updated_at = time.time()
-                self._schedule_persist(self._snapshot_dialog(dialog))
-                return True
+                snapshot = self._snapshot_dialog(dialog)
+                if not persist_immediately:
+                    self._schedule_persist(snapshot)
+        if persist_immediately and snapshot:
+            await self._persist_snapshot(snapshot, raise_on_error=self._redis_persist)
+        return True
 
     async def update_remote_seq(self, call_id: str, from_tag: str, remote_cseq: int, to_tag: str = "") -> bool:
         """更新远端 CSeq 并校验单调递增（RFC 3261 §12.2.2）。
@@ -716,10 +729,18 @@ class DialogManager:
                     self._schedule_persist(self._snapshot_dialog(dialog))
                 return True
 
-    async def update_session_data(self, call_id: str, from_tag: str, data: dict, to_tag: str = "") -> None:
-        """Update session data."""
-        # 持有_global_lock的同时获取dialog._lock，消除竞态窗口
+    async def update_session_data(
+        self,
+        call_id: str,
+        from_tag: str,
+        data: dict,
+        to_tag: str = "",
+        *,
+        persist_immediately: bool = False,
+    ) -> None:
+        """Update session data, optionally waiting for its Redis snapshot."""
         key = self._key(call_id, from_tag, to_tag)
+        snapshot = None
         async with self._global_lock:
             dialog = self._dialogs.get(key) or (self._dialogs.get(self._key(call_id, from_tag)) if not to_tag else None)
             if not dialog:
@@ -727,8 +748,11 @@ class DialogManager:
             async with dialog._lock:
                 dialog.session_data.update(data)
                 dialog.updated_at = time.time()
-                # FIX R24-SEVERE: 锁内捕获快照，锁外 fire-and-forget 持久化
-                self._schedule_persist(self._snapshot_dialog(dialog))
+                snapshot = self._snapshot_dialog(dialog)
+                if not persist_immediately:
+                    self._schedule_persist(snapshot)
+        if persist_immediately and snapshot:
+            await self._persist_snapshot(snapshot, raise_on_error=self._redis_persist)
 
     # ------------------------------------------------------------------
     # SIP Session Timer (RFC 4028)
