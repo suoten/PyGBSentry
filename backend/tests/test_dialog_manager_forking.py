@@ -592,6 +592,9 @@ async def test_redis_dialog_lock_refreshes_remote_tombstone_and_sequence(monkeyp
         "gb:sip:dialog:remote-tombstone-call|local-tag|remote-tag"
     ] = json.dumps(
         {
+            "call_id": "remote-tombstone-call",
+            "from_tag": "local-tag",
+            "to_tag": "remote-tag",
             "state": DialogState.TERMINATED.value,
             "persist_revision": 12,
             "local_seq": 19,
