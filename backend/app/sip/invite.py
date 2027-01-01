@@ -488,6 +488,7 @@ def on_invite_response(
         return
     event, result = entry
     is_success = 200 <= status_code < 300
+    first_success = is_success and not result.get("_successful_to_tags")
     if is_success:
         successful_tags = result.setdefault("_successful_to_tags", set())
         if to_tag:
@@ -500,13 +501,16 @@ def on_invite_response(
         invite_state.invite_pending.pop(call_id, None)
     cancel_invite_watchdog(call_id)
     result["ok"] = is_success or bool(result.get("_successful_to_tags"))
-    result["status_code"] = status_code
-    result["reason"] = reason
-    result["sdp_response"] = sdp_body or ""
-    if to_tag:
-        result["to_tag"] = to_tag
-    if record_route:
-        result["record_route"] = record_route
+    # The caller consumes one primary result, so later fork responses must
+    # not overwrite the first successful branch's SDP/To-tag metadata.
+    if first_success or not is_success:
+        result["status_code"] = status_code
+        result["reason"] = reason
+        result["sdp_response"] = sdp_body or ""
+        if to_tag:
+            result["to_tag"] = to_tag
+        if record_route:
+            result["record_route"] = record_route
     if 200 <= status_code < 300 and to_tag:
         try:
             from_tag = result.get("from_tag", "")
@@ -515,7 +519,7 @@ def on_invite_response(
                 # 避免 fire_and_forget 闭包在 patch 退出后访问到已被还原的模块级变量
                 _dm = dialog_manager
                 # GB28181协议 — 级联场景传递Record-Route头到dialog
-                route_header = result.get("record_route", "")
+                route_header = record_route or ""
                 route_set = _uac_route_set(route_header) if route_header else None
                 remote_target = _sip_name_addr_uri(contact or "")
                 initial_cseq = int(result.get("cseq", 1) or 1)
