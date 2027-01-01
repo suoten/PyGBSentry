@@ -495,6 +495,10 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
 
     to_tag = _extract_tag(message.get_header("To"))
     if call_id:
+        pending_entry = invite_module.invite_state.invite_pending.get(call_id)
+        has_successful_fork = bool(
+            pending_entry and pending_entry[1].get("_successful_to_tags")
+        )
         _REDIRECT_COUNTS.pop(call_id, None)  # C-16 INVITE最终完成时清理重定向计数器，防止内存泄漏
         try:
             invite_module.cancel_invite_watchdog(call_id)
@@ -506,23 +510,21 @@ async def handle_invite_response(message: SipMessage, addr: tuple, proto: str, t
             cancel_stream_switch_watchdog(call_id)
         except Exception as e:
             logger.warning(f"Error: {e}")
-        async with invite_module.invite_state.stream_switch_lock:
-            # FIX: [2026-08-22 PN] 流切换回退死代码修复：原实现先 pop stream_switch_pending，
-            # 下方 4xx 分支再检查 call_id in stream_switch_pending 恒 False →
-            # _do_stream_switch_rollback 永不触发。现先捕获状态再清理。
-            is_stream_switch = call_id in invite_module.invite_state.stream_switch_pending
-            saved_target_type = invite_module.invite_state.stream_switch_pending.get(call_id)
-            invite_module.invite_state.stream_switch_pending.pop(call_id, None)
-            invite_module.invite_state.stream_switch_rollback_depth.pop(call_id, None)
-            invite_module.invite_state.stream_switch_rollback_depth_timestamps.pop(call_id, None)
-            invite_module.invite_state.stream_switch_pending_timestamps.pop(call_id, None)
+        if not has_successful_fork:
+            async with invite_module.invite_state.stream_switch_lock:
+                # FIX: [2026-08-22 PN] 流切换回退死代码修复：原实现先 pop stream_switch_pending，
+                # 下方 4xx 分支再检查 call_id in stream_switch_pending 恒 False →
+                # _do_stream_switch_rollback 永不触发。现先捕获状态再清理。
+                is_stream_switch = call_id in invite_module.invite_state.stream_switch_pending
+                saved_target_type = invite_module.invite_state.stream_switch_pending.get(call_id)
+                invite_module.invite_state.stream_switch_pending.pop(call_id, None)
+                invite_module.invite_state.stream_switch_rollback_depth.pop(call_id, None)
+                invite_module.invite_state.stream_switch_rollback_depth_timestamps.pop(call_id, None)
+                invite_module.invite_state.stream_switch_pending_timestamps.pop(call_id, None)
 
         # 广播INVITE 200 OK响应处理 — 清理pending并记录广播会话状态
-        pending_entry = invite_module.invite_state.invite_pending.get(call_id)  # C-18 用get而非pop，让on_invite_response负责最终消费
-        has_successful_fork = False
         if pending_entry:
             _, pending_result = pending_entry  # C-08 _INVITE_PENDING值是tuple[Event,dict]，需解包后取dict
-            has_successful_fork = bool(pending_result.get("_successful_to_tags"))
             if pending_result.get("type") == "broadcast":
                 if status_code == 200:
                     logger.info(f"[Broadcast] Device accepted broadcast INVITE, call_id={call_id}")
