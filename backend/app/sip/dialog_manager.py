@@ -486,7 +486,7 @@ class DialogManager:
                 forks = forks_by_early_key.get(early_key, [])
                 active_forks = [dialog for dialog in forks if dialog.is_confirmed() and not dialog.is_terminated()]
                 if active_forks:
-                    staged_dialogs.setdefault(early_key, active_forks[0])
+                    staged_dialogs[early_key] = active_forks[0]
                 elif early_key in terminated_fork_groups:
                     # A stale pre-confirmation snapshot must not resurrect a
                     # call after every persisted fork has been terminated.
