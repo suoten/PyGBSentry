@@ -784,31 +784,41 @@ class DialogManager:
                 return
 
     async def terminate_dialogs_by_device(self, gb_id: str) -> list[Dialog]:
-        """Terminate all dialogs associated with the given device GB ID.
-
-        Searches session_data for a 'device_id' or 'gb_id' key matching gb_id,
-        and terminates any non-terminated dialogs found.
-        """
-        to_terminate: list[Dialog] = []
-        # FIXED-P2: 修复锁排序 — 与 confirm_dialog 一致，先 _global_lock 再 dialog._lock，避免死锁
-        # FIXED-P2: 在 _global_lock 内完成搜索和终止，并持久化到 Redis
+        """Terminate all dialogs for a device after their outbound requests finish."""
         async with self._global_lock:
-            for key, dialog in list(self._dialogs.items()):
-                if dialog.is_terminated():
-                    continue
-                sd = dialog.session_data or {}
-                if sd.get("device_id") == gb_id or sd.get("gb_id") == gb_id:
-                    to_terminate.append(dialog)
-            for dialog in to_terminate:
-                async with dialog._lock:
-                    if not dialog.is_terminated():
+            candidates = list(
+                {
+                    id(dialog): dialog
+                    for dialog in self._dialogs.values()
+                    if not dialog.is_terminated()
+                    and (
+                        (dialog.session_data or {}).get("device_id") == gb_id
+                        or (dialog.session_data or {}).get("gb_id") == gb_id
+                    )
+                }.values()
+            )
+
+        terminated: list[Dialog] = []
+        for dialog in candidates:
+            # Match terminate_dialog lock ordering: never wait for a request lock
+            # while holding _global_lock.
+            async with dialog._request_lock:
+                async with self._global_lock:
+                    if not any(item is dialog for item in self._dialogs.values()):
+                        continue
+                    if dialog.is_terminated():
+                        continue
+                    async with dialog._lock:
+                        if dialog.is_terminated():
+                            continue
                         dialog.state = DialogState.TERMINATED
                         dialog.updated_at = time.time()
-                        # FIX R24-SEVERE: 锁内捕获快照，锁外 fire-and-forget 持久化
                         self._schedule_persist(self._snapshot_dialog(dialog))
-        if to_terminate:
-            logger.info(f"Terminated {len(to_terminate)} dialog(s) for device {gb_id}")
-        return to_terminate
+                        terminated.append(dialog)
+
+        if terminated:
+            logger.info(f"Terminated {len(terminated)} dialog(s) for device {gb_id}")
+        return terminated
 
     async def _evict_oldest(self) -> None:
         """Evict unique dialog objects without leaving stale alias keys."""
