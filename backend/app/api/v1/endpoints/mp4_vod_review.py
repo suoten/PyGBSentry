@@ -6,7 +6,7 @@ import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,14 @@ class Mp4VodReviewCreate(BaseModel):
     candidate_key: str = Field(..., min_length=64, max_length=64)
     decision: Literal["confirmed_orphan", "not_orphan", "needs_investigation"]
     reason: str = Field(..., min_length=8, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 8:
+            raise ValueError("reason must contain at least 8 non-whitespace characters")
+        return normalized
 
 
 def _review_to_dict(row: Mp4VodReconciliationReview) -> dict:
