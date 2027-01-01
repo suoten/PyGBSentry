@@ -867,6 +867,28 @@ async def list_mp4_vod_channels(
     ]
 
 
+@router.get("/vod/mp4-channels/reconciliation", tags=["vod"])
+async def reconcile_mp4_vod_channels(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.require_permission("devices.manage")),
+):
+    """Return a read-only inventory of MP4 metadata and local files."""
+    from app.models.mp4_vod import Mp4VodChannel
+    from app.services.mp4_vod_reconciliation import build_mp4_vod_reconciliation_report
+
+    tenant_id = None if current_user.is_superuser else (current_user.tenant_id or "default")
+    stmt = select(Mp4VodChannel)
+    if tenant_id is not None:
+        stmt = stmt.where(Mp4VodChannel.tenant_id == tenant_id)
+    rows = (await db.execute(stmt)).scalars().all()
+    return await asyncio.to_thread(
+        build_mp4_vod_reconciliation_report,
+        rows,
+        settings.VOD_MP4_DIR,
+        tenant_id=tenant_id,
+    )
+
+
 @router.delete("/vod/mp4-channels/{channel_id}", tags=["vod"])
 async def delete_mp4_vod_channel(
     channel_id: str,
