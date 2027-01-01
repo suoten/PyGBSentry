@@ -556,3 +556,59 @@ async def test_redis_dialog_request_lock_serializes_separate_managers(monkeypatc
     await asyncio.gather(first_task, second_task)
     assert entered == ["first", "second"]
     assert not redis.values
+
+
+@pytest.mark.asyncio
+async def test_redis_dialog_lock_refreshes_remote_tombstone_and_sequence(monkeypatch):
+    import json
+
+    class SharedRedis:
+        def __init__(self):
+            self.values = {}
+
+        async def set(self, key, value, nx=False, ex=None):
+            if nx and key in self.values:
+                return None
+            self.values[key] = value
+            return True
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def eval(self, script, numkeys, key, token, *args):
+            if self.values.get(key) != token:
+                return 0
+            if "DEL" in script:
+                del self.values[key]
+            return 1
+
+    redis = SharedRedis()
+    manager = DialogManager()
+    manager._redis_persist = True
+    monkeypatch.setattr(manager, "_get_redis", lambda: redis)
+    dialog = await manager.create_dialog("remote-tombstone-call", "local-tag")
+    await manager.confirm_dialog("remote-tombstone-call", "local-tag", "remote-tag")
+    redis.values[
+        "gb:sip:dialog:remote-tombstone-call|local-tag|remote-tag"
+    ] = json.dumps(
+        {
+            "state": DialogState.TERMINATED.value,
+            "persist_revision": 12,
+            "local_seq": 19,
+            "remote_seq": 7,
+            "cseq": 19,
+        }
+    )
+
+    request_lock = await manager.acquire_dialog_request_lock(
+        "remote-tombstone-call", "local-tag", "remote-tag"
+    )
+    assert request_lock is not None
+    async with request_lock:
+        assert dialog.is_terminated()
+        assert dialog.local_seq == 19
+        assert dialog.remote_seq == 7
+        assert dialog.cseq == 19
+        assert manager._persist_revisions[
+            "remote-tombstone-call|local-tag|remote-tag"
+        ] == 12
