@@ -715,27 +715,47 @@ class DialogManager:
         return True
 
     async def update_remote_seq(self, call_id: str, from_tag: str, remote_cseq: int, to_tag: str = "") -> bool:
-        """更新远端 CSeq 并校验单调递增（RFC 3261 §12.2.2）。
-
-        P1-fix [2026-07-17]: 原代码 remote_seq 从不更新，导致：
-        1. 无法检测乱序/重放攻击（CSeq 回退）
-        2. 对话状态不完整，影响后续 in-dialog 请求的 CSeq 协商
-
-        Returns:
-            True — CSeq 合法（首次或递增），已更新 remote_seq
-            False — CSeq 非法（回退或重复），调用方应回 500/400 拒绝
-        """
+        """Validate and persist monotonically increasing remote CSeq across workers."""
         if remote_cseq < 0:
             return False
         key = self._key(call_id, from_tag, to_tag)
+        if self._redis_persist:
+            dialog = await self.get_dialog(call_id, from_tag, to_tag)
+            if dialog is None:
+                return True
+            request_lock = await self.acquire_dialog_request_lock(call_id, from_tag, to_tag)
+            if request_lock is None:
+                return False
+            async with request_lock:
+                snapshot = None
+                async with self._global_lock:
+                    current = self._dialogs.get(key)
+                    if current is None or current.is_terminated():
+                        return False
+                    async with current._lock:
+                        if current.remote_seq > 0 and remote_cseq <= current.remote_seq:
+                            logger.warning(
+                                f"dialog CSeq monotonic violation: call_id={call_id} "
+                                f"remote_seq={current.remote_seq} received={remote_cseq}"
+                            )
+                            return False
+                        current.remote_seq = remote_cseq
+                        current.updated_at = time.time()
+                        snapshot = self._snapshot_dialog(current)
+                if snapshot:
+                    await self._persist_snapshot(snapshot, raise_on_error=True)
+                return True
+
         async with self._global_lock:
             dialog = self._dialogs.get(key)
             if not dialog:
-                return True  # 对话不存在不阻断（由调用方决定是否拒绝）
+                return True
             async with dialog._lock:
-                # 首次（remote_seq==0）直接接受；后续必须严格递增
                 if dialog.remote_seq > 0 and remote_cseq <= dialog.remote_seq:
-                    logger.warning(f"dialog CSeq monotonic violation: call_id={call_id} remote_seq={dialog.remote_seq} received={remote_cseq}")
+                    logger.warning(
+                        f"dialog CSeq monotonic violation: call_id={call_id} "
+                        f"remote_seq={dialog.remote_seq} received={remote_cseq}"
+                    )
                     return False
                 if remote_cseq > dialog.remote_seq:
                     dialog.remote_seq = remote_cseq
