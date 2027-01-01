@@ -788,9 +788,7 @@ async def create_mp4_vod_channel(
             detail=f"Save failed: {str(e)[:120]}",
         ) from e
     finally:
-        upload_cleanup_ok = await asyncio.to_thread(
-            _finish_vod_mp4_upload, out, abs_path, remove=cleanup_failed_upload
-        )
+        upload_cleanup_ok = await asyncio.to_thread(_finish_vod_mp4_upload, out, abs_path, remove=cleanup_failed_upload)
 
     # A close/flush failure after an otherwise successful write means the file
     # is not safe to publish as a channel. Remove the request-owned file and
