@@ -1131,3 +1131,40 @@ async def test_redis_restore_skips_malformed_dialog_snapshots(monkeypatch, inval
     await manager.restore_from_redis()
 
     assert await manager.find_by_call_id("malformed-restore-call") == []
+
+
+@pytest.mark.asyncio
+async def test_redis_restore_does_not_publish_partial_state_on_scan_failure(monkeypatch):
+    manager = DialogManager()
+    manager._redis_persist = True
+    snapshot = {
+        "persist_revision": 3,
+        "call_id": "partial-restore-call",
+        "from_tag": "local-tag",
+        "to_tag": "",
+        "state": "confirmed",
+        "cseq": 5,
+        "created_at": 100.0,
+        "updated_at": 101.0,
+        "local_seq": 5,
+        "remote_seq": 4,
+        "route_set": [],
+        "session_data": {},
+        "remote_target": "",
+        "secure": False,
+    }
+
+    class FailingRedis:
+        async def scan(self, cursor, match, count):
+            if cursor == 0:
+                return (1, ["gb:sip:dialog:partial-restore-call|local-tag"])
+            raise RuntimeError("simulated Redis scan interruption")
+
+        async def get(self, key):
+            return json.dumps(snapshot)
+
+    monkeypatch.setattr(manager, "_get_redis", lambda: FailingRedis())
+    await manager.restore_from_redis()
+
+    assert await manager.find_by_call_id("partial-restore-call") == []
+    assert manager._persist_revisions == {}
