@@ -62,6 +62,9 @@ def _review_to_dict(row: Mp4VodReconciliationReview) -> dict:
     }
 
 
+# fmt: on
+
+
 async def _current_report(db: AsyncSession, current_user: User) -> dict:
     from app.core.media_nodes_db import filter_mp4_storage_nodes, list_db_media_nodes
     from app.models.mp4_vod import Mp4VodChannel
@@ -167,21 +170,13 @@ async def list_reviews(
         if tenant_id:
             stmt = stmt.where(Mp4VodReconciliationReview.tenant_id == tenant_id)
     else:
-        stmt = stmt.where(
-            Mp4VodReconciliationReview.tenant_id == (current_user.tenant_id or "default")
-        )
+        stmt = stmt.where(Mp4VodReconciliationReview.tenant_id == (current_user.tenant_id or "default"))
     if candidate_key:
         stmt = stmt.where(Mp4VodReconciliationReview.candidate_key == candidate_key)
 
-    count_result = await db.execute(
-        select(func.count()).select_from(stmt.subquery())
-    )
+    count_result = await db.execute(select(func.count()).select_from(stmt.subquery()))
     total = int(count_result.scalar() or 0)
-    rows_result = await db.execute(
-        stmt.order_by(desc(Mp4VodReconciliationReview.created_at))
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    )
+    rows_result = await db.execute(stmt.order_by(desc(Mp4VodReconciliationReview.created_at)).offset((page - 1) * page_size).limit(page_size))
     rows = rows_result.scalars().all()
     return {
         "total": total,
@@ -190,6 +185,8 @@ async def list_reviews(
         "items": [_review_to_dict(row) for row in rows],
         "deletion_authorized": False,
     }
+
+
 # fmt: on
 
 
@@ -389,6 +386,7 @@ async def decide_deletion_approval_request(
     return _approval_request_to_dict(updated, events_result.scalars().all())
 
 
+# fmt: off
 @router.get("/deletion-approval-requests")
 async def list_deletion_approval_requests(
     tenant_id: str | None = Query(default=None, min_length=1, max_length=64),
@@ -402,21 +400,35 @@ async def list_deletion_approval_requests(
         if tenant_id:
             stmt = stmt.where(Mp4VodDeletionApprovalRequest.tenant_id == tenant_id)
     else:
-        stmt = stmt.where(Mp4VodDeletionApprovalRequest.tenant_id == (current_user.tenant_id or "default"))
+        stmt = stmt.where(
+            Mp4VodDeletionApprovalRequest.tenant_id == (current_user.tenant_id or "default")
+        )
 
     count_result = await db.execute(select(func.count()).select_from(stmt.subquery()))
     total = int(count_result.scalar() or 0)
-    rows_result = await db.execute(stmt.order_by(desc(Mp4VodDeletionApprovalRequest.created_at)).offset((page - 1) * page_size).limit(page_size))
+    stmt = stmt.order_by(desc(Mp4VodDeletionApprovalRequest.created_at))
+    stmt = stmt.offset((page - 1) * page_size)
+    stmt = stmt.limit(page_size)
+    rows_result = await db.execute(stmt)
     rows = rows_result.scalars().all()
-    items = []
-    for row in rows:
-        events_result = await db.execute(
-            select(Mp4VodDeletionApprovalEvent)
-            .where(Mp4VodDeletionApprovalEvent.request_id == row.id)
-            .order_by(Mp4VodDeletionApprovalEvent.created_at.asc())
-        )
-        items.append(_approval_request_to_dict(row, events_result.scalars().all()))
 
+    events_by_request: dict[str, list[Mp4VodDeletionApprovalEvent]] = {}
+    if rows:
+        event_stmt = select(Mp4VodDeletionApprovalEvent).where(
+            Mp4VodDeletionApprovalEvent.request_id.in_([row.id for row in rows])
+        )
+        event_stmt = event_stmt.order_by(
+            Mp4VodDeletionApprovalEvent.request_id.asc(),
+            Mp4VodDeletionApprovalEvent.created_at.asc(),
+        )
+        events_result = await db.execute(event_stmt)
+        for event in events_result.scalars().all():
+            events_by_request.setdefault(event.request_id, []).append(event)
+
+    items = [
+        _approval_request_to_dict(row, events_by_request.get(row.id, []))
+        for row in rows
+    ]
     return {
         "total": total,
         "page": page,
@@ -424,3 +436,4 @@ async def list_deletion_approval_requests(
         "items": items,
         "deletion_authorized": False,
     }
+# fmt: on

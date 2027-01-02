@@ -258,3 +258,69 @@ async def test_legacy_request_without_reason_remains_listable(db_session):
     item = next(item for item in response["items"] if item["id"] == request.id)
     assert item["request_reason"] == ""
     assert item["deletion_authorized"] is False
+
+
+async def test_listing_multiple_requests_includes_ordered_approval_events(db_session):
+    from types import SimpleNamespace
+
+    from app.api.v1.endpoints.mp4_vod_review import list_deletion_approval_requests
+
+    first = await _request(
+        db_session,
+        candidate_key="1" * 64,
+        file_name="tenant-a/first.mp4",
+        requester_id="requester-first",
+        request_reason="First request justification",
+    )
+    second = await _request(
+        db_session,
+        candidate_key="2" * 64,
+        file_name="tenant-a/second.mp4",
+        requester_id="requester-second",
+        request_reason="Second request justification",
+    )
+    await record_mp4_deletion_approval(
+        db_session,
+        first.id,
+        tenant_id="tenant-a",
+        approver_id="reviewer-first",
+        approver_username="Reviewer First",
+        decision="approve",
+        reason="First independent approval evidence",
+    )
+    await record_mp4_deletion_approval(
+        db_session,
+        second.id,
+        tenant_id="tenant-a",
+        approver_id="reviewer-second",
+        approver_username="Reviewer Second",
+        decision="reject",
+        reason="Second independent rejection evidence",
+    )
+
+    response = await list_deletion_approval_requests(
+        tenant_id=None,
+        page=1,
+        page_size=50,
+        db=db_session,
+        current_user=SimpleNamespace(
+            is_superuser=False,
+            tenant_id="tenant-a",
+        ),
+    )
+
+    items = {item["id"]: item for item in response["items"]}
+    assert items[first.id]["approvals"] == [
+        {
+            "approver_id": "reviewer-first",
+            "approver_username": "Reviewer First",
+            "decision": "approve",
+            "reason": "First independent approval evidence",
+            "created_at": items[first.id]["approvals"][0]["created_at"],
+        }
+    ]
+    assert items[second.id]["approvals"][0]["approver_id"] == "reviewer-second"
+    assert items[second.id]["approvals"][0]["decision"] == "reject"
+    assert items[first.id]["request_reason"] == "First request justification"
+    assert items[second.id]["request_reason"] == "Second request justification"
+    assert response["deletion_authorized"] is False
